@@ -1,5 +1,6 @@
 #include "qml_app.h"
 
+#include "canvas/panorama_provider.h"
 #include "local_only_network.h"
 #include "modal_guard.h"
 
@@ -32,6 +33,8 @@ void exposeToQml(QQmlEngine &engine, const AppObjects &given) {
     // The media browser's thumbnails (#133); the engine owns the provider.
     if (objects.mediaLibrary)
         engine.addImageProvider(QLatin1String(MediaLibrary::providerName), objects.mediaLibrary->makeProvider());
+    // 360 View's picture for its face's texture, read once (canvas/panorama_provider.h); the engine owns the provider.
+    engine.addImageProvider(QLatin1String(PanoramaImageProvider::name), new PanoramaImageProvider);
     // The Graph's commands are on while the Graph is on screen, in every window there is (apps/window_view.h).
     const auto canvasContext = [commands = objects.commands, window = objects.windowView] {
         commands->setContextActive(QStringLiteral("canvas"), window->graphOnScreen());

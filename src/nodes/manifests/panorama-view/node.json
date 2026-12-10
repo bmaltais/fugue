@@ -1,0 +1,25 @@
+{
+  "manifest": 1,
+  "id": "fugue/panorama-view",
+  "version": "1.0.0",
+  "name": "360 View",
+  "description": "Takes pictures out of a 360 panorama (an equirectangular picture, twice as wide as it is tall) as a photographer would: pick where to look (Yaw, Pitch, Roll), how wide (a 35 mm equivalent focal length) and what shape (an aspect ratio), and the node cuts that view out as an ordinary picture. Drag in the node's view to look around, turn the wheel to zoom, and press Add view to keep the camera as one of the views; each view is a chip you can select, change or remove. The output is a list with one picture per view. Views are straight-lined (rectilinear) and smooth: bicubic, and averaged over several samples where the view is much coarser than the panorama.",
+  "category": "Image",
+  "keywords": ["360", "panorama", "equirectangular", "spherical", "photosphere", "perspective", "view", "camera", "look around", "yaw", "pitch", "focal length", "field of view", "reframe", "vr"],
+  "runtime": {"kind": "builtin"},
+  "inputs": [
+    {"name": "picture", "type": "image", "label": "360 picture",
+     "description": "An equirectangular panorama: 2:1, the whole sphere. Its middle is straight ahead (Yaw 0)."},
+    {"name": "size", "type": "number", "label": "Size", "default": 1024, "min": 64, "max": 4096, "step": 16, "integer": true,
+     "description": "Pixels on the long side of every view; the short side follows its aspect ratio."},
+    {"name": "views", "type": "text", "label": "Views", "internal": true,
+     "default": "[{\"yaw\":0,\"pitch\":0,\"roll\":0,\"focal\":24,\"aspect\":\"3:2\"}]",
+     "description": "The views, a JSON list of {yaw, pitch, roll, focal, aspect}: degrees, degrees, degrees, millimetres (35 mm equivalent, 10 to 200) and a ratio such as 3:2. Set by the node's face; an agent may write it directly."},
+    {"name": "selected", "type": "number", "label": "Selected view", "default": 0, "min": 0, "max": 31, "integer": true, "internal": true,
+     "description": "The view the face shows and edits (its chip, from 0). It changes no picture."}
+  ],
+  "outputs": [
+    {"name": "views", "type": "image", "label": "Views", "list": true,
+     "description": "One picture per view, in order (one view gives a list of one)."}
+  ]
+}

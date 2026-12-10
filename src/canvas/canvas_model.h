@@ -108,6 +108,9 @@
 namespace fugue {
 class ImageInputs;
 class Registry;
+namespace panorama {
+struct View;
+}
 }
 
 class CanvasModel;
@@ -930,6 +933,23 @@ public:
     Q_INVOKABLE bool isRotate(const QString &node) const;
     Q_INVOKABLE QVariantMap straightenAngle(const QString &node) const;
     Q_INVOKABLE bool setStraightenAngle(const QString &node, double angle);
+    // 360 View (spec 14.2): the node's views as its face draws and edits them, {views: [{yaw, pitch, roll, focal, aspect}], selected,
+    // editable, problem}. `editable` is false while `views` or `selected` is linked (their values are not known before a run) or the
+    // views text is no list of views (`problem` says what is wrong, `views` is empty then). Empty for another node.
+    // Each write is one undo step and false when nothing changed, the node is no 360 View, or the views cannot be edited:
+    //  - setPanoramaCamera: the numbers of `camera` ({yaw, pitch, roll, focal}, any of them) into the selected view, held to their
+    //    ranges, "Look around";
+    //  - setPanoramaAspect: the selected view's shape (one of panorama::aspectChoices), "Change view shape";
+    //  - addPanoramaView: a copy of the selected view, at the end, now selected, "Add view" (false at the limit of 32);
+    //  - selectPanoramaView: which view the face shows, "Select view";
+    //  - removePanoramaView: view `index` (the last one stays), "Remove view".
+    Q_INVOKABLE bool isPanorama(const QString &node) const;
+    Q_INVOKABLE QVariantMap panoramaViews(const QString &node) const;
+    Q_INVOKABLE bool setPanoramaCamera(const QString &node, const QVariantMap &camera);
+    Q_INVOKABLE bool setPanoramaAspect(const QString &node, const QString &aspect);
+    Q_INVOKABLE bool addPanoramaView(const QString &node);
+    Q_INVOKABLE bool selectPanoramaView(const QString &node, int index);
+    Q_INVOKABLE bool removePanoramaView(const QString &node, int index);
     // The 3D view (spec 14.6): a node with an output of type `fugue/points` or `fugue/splat` gets a viewport on its face once it has
     // made one. `viewCamera` is {camera: {azimuth, elevation, roll, distance, target_x, target_y, target_z, lens} (the
     // values the node holds, its defaults for those never set; an input the node lacks is left out), limits: {name:
@@ -951,6 +971,9 @@ public:
     // writes the stored mask (empty: none) as one undo step, "Paint mask" or "Clear mask"; the problem as text, or empty.
     Q_INVOKABLE QSize regionMaskSize(int photoWidth, int photoHeight) const;
     Q_INVOKABLE QString setRegionMask(const QString &node, const QString &path);
+private:
+    // Writes `views` and `selected` of a 360 View as one undo step `text`, only what changed.
+    bool writePanorama(const QString &node, const QList<fugue::panorama::View> &views, int selected, const QString &text);
 private:
     QVariantMap paintOf(const QString &node, bool editable, const QVariantMap &window) const;
     QVariantMap viewCameraOf(const QString &node, int depth) const;

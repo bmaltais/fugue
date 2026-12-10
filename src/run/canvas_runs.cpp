@@ -67,6 +67,8 @@ QString predictedText(const QJsonObject &sizes) {
 
 // How much of a text being written its card's overlay gets: more than it can show, and little to lay out ten times a second.
 constexpr qsizetype kLiveTextShown = 1200;
+// 360 View's face (canvas/PanoramaView.qml): height over width of its slot, whatever the shape of the panorama or of the view.
+constexpr qreal kPanoramaFaceAspect = 0.8;
 
 QStringList levelsOf(const QString &path) {
     QStringList levels;
@@ -966,6 +968,8 @@ void CanvasRuns::show(const QString &tab, const QString &node) {
         if (cropped.width > 0 && cropped.height > 0)
         {
             image(cropped.thumbnail, cropped.width, cropped.height, {});
+            if (info.panorama)
+                state.insert("thumbnailAspect", kPanoramaFaceAspect); // the slot is the look-around, not the 2:1 picture
             if (!m_tabs.value(tab).nodes.value(info.cropFrom).replayed) // an old run's picture resets no frame
                 state.insert("thumbnailId", cropped.id);
         }
@@ -2029,7 +2033,8 @@ void CanvasRuns::readNodes() {
         info.savesFile = it->type == QLatin1String("fugue/save-image") || it->type == QLatin1String("fugue/save-video")
                          || it->type == QLatin1String("fugue/save-audio");
         info.compares = it->type == QLatin1String("fugue/compare-images");
-        info.crops = it->type == QLatin1String("fugue/crop") || it->type == QLatin1String("fugue/rotate"); // Rotate shows its input too (#953)
+        info.panorama = it->type == QLatin1String("fugue/panorama-view"); // 360 View looks around its input (#1132)
+        info.crops = it->type == QLatin1String("fugue/crop") || it->type == QLatin1String("fugue/rotate") || info.panorama; // Rotate shows its input too (#953)
         info.picksFrame = it->type == QLatin1String("fugue/video-frame");
         info.waits = it->type == QLatin1String("fugue/pause") ? QStringLiteral("pause")
                      : it->type == QLatin1String("fugue/choose-images") ? QStringLiteral("choose")
@@ -2037,7 +2042,7 @@ void CanvasRuns::readNodes() {
         if (const InputValue video = it->inputs.value(QStringLiteral("video")); info.picksFrame && video.kind() == InputValue::Kind::Link)
             info.videoFrom = keyFor(video.from().node);
         if (info.crops) {
-            const InputValue image = it->inputs.value(QStringLiteral("image"));
+            const InputValue image = it->inputs.value(info.panorama ? QStringLiteral("picture") : QStringLiteral("image"));
             if (image.kind() == InputValue::Kind::Link)
                 info.cropFrom = keyFor(image.from().node);
         }
@@ -2251,7 +2256,9 @@ QString CanvasRuns::imageFile(const QString &row) const {
     const QString node = keyFor(row);
     const NodeView view = m_tabs.value(m_shownTab).nodes.value(node);
     QString path;
-    if (m_nodeInfo.value(node).followsInput())
+    if (m_nodeInfo.value(node).panorama && !view.itemsStale && !view.items.isEmpty()) // its slot shows the panorama; the actions take the view made
+        path = view.items.at(std::clamp(m_canvas->panoramaViews(row).value("selected").toInt(), 0, int(view.items.size()) - 1)).imagePath;
+    else if (m_nodeInfo.value(node).followsInput())
         path = cropSource(m_shownTab, node).path;
     else if (view.items.size() >= 2 && !selectedItem(view, row).imagePath.isEmpty())
         path = selectedItem(view, row).imagePath;
