@@ -14,6 +14,8 @@ double PanoramaGeometry::sensorHalfSide() const { return panorama::kSensorLongSi
 
 QStringList PanoramaGeometry::aspects() const { return panorama::aspectChoices(); }
 
+int PanoramaGeometry::maxViews() const { return panorama::kMaxViews; }
+
 QVariantMap PanoramaGeometry::axes(double yaw, double pitch, double roll) const {
     const panorama::Mat3 m = panorama::rotation({yaw, pitch, roll, panorama::kDefaultFocal});
     const auto column = [&m](int j) { return QVector3D(float(m[0][j]), float(m[1][j]), float(m[2][j])); };

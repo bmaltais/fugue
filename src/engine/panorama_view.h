@@ -19,9 +19,13 @@
 #include <QString>
 
 #include <array>
+#include <cmath>
 #include <optional>
 
 namespace fugue::panorama {
+
+// The one pi of the node, the face and their tests (std::numbers::pi needs C++20; the repo is C++17, where M_PI is its idiom).
+constexpr double kPi = M_PI;
 
 constexpr double kSensorLongSide = 36.0; // mm
 constexpr double kMinFocal = 10;
@@ -29,6 +33,7 @@ constexpr double kMaxFocal = 200;
 constexpr double kDefaultFocal = 24;
 constexpr int kMinSide = 64;
 constexpr int kMaxSide = 4096;
+// The most views one node holds (its `selected` input's max is one less: tests/nodes/test_panorama_view.cpp checks the manifest).
 constexpr int kMaxViews = 32;
 // The shapes a view may take (Image Size's list); "<across>:<down>".
 const QStringList &aspectChoices();
@@ -38,25 +43,19 @@ struct Camera {
     double pitch = 0; // degrees, + looks up, -90..90
     double roll = 0;  // degrees, + turns the camera clockwise
     double focal = kDefaultFocal; // mm, 35 mm equivalent
-    bool operator==(const Camera &o) const { return yaw == o.yaw && pitch == o.pitch && roll == o.roll && focal == o.focal; }
 };
 
 // One view of a node: a camera and the shape of its frame.
 struct View {
     Camera camera;
     QString aspect = QStringLiteral("3:2");
-    bool operator==(const View &o) const { return camera == o.camera && aspect == o.aspect; }
 };
 
 using Vec3 = std::array<double, 3>;
 using Mat3 = std::array<std::array<double, 3>, 3>; // [row][column]
 
-// The field of view in degrees along the frame's long side, and the focal length that gives one.
+// The field of view in degrees along the frame's long side.
 double fieldOfView(double focal);
-double focalForFieldOfView(double degrees);
-// The field of view across and down for a frame of `width` x `height`: both from the same tangent scale.
-double fieldOfViewAcross(double focal, int width, int height);
-double fieldOfViewDown(double focal, int width, int height);
 
 // `aspect` ("3:2") as across and down, none when it is not two positive whole numbers.
 std::optional<std::array<int, 2>> parseAspect(const QString &aspect);
@@ -74,8 +73,9 @@ std::array<double, 2> rayOf(double focal, int width, int height, double px, doub
 // Longitude and latitude in radians of a world direction (unit).
 std::array<double, 2> longitudeLatitude(const Vec3 &direction);
 
-// The views the node's `views` input holds, as JSON text: an array of {yaw, pitch, roll, focal, aspect}. `problem` says what is wrong
-// with text that is not such an array, or with a number or an aspect outside its range (the first one found); empty when fine.
+// The views the node's `views` input holds, as JSON text: an array of {yaw, pitch, roll, focal, aspect}. A key left out has its default;
+// one of the wrong type (a number as text, an entry that is no object) is refused, not defaulted. `problem` says what is wrong with
+// text that is not such an array, or with a number or an aspect outside its range (the first one found); empty when fine.
 QList<View> viewsFromText(const QString &text, QString *problem);
 QString viewsToText(const QList<View> &views);
 

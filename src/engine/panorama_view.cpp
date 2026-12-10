@@ -10,7 +10,6 @@
 namespace fugue::panorama {
 
 namespace {
-constexpr double kPi = 3.14159265358979323846;
 double radians(double degrees) { return degrees * kPi / 180.0; }
 double halfSensor() { return kSensorLongSide / 2; }
 } // namespace
@@ -24,15 +23,6 @@ const QStringList &aspectChoices() {
 }
 
 double fieldOfView(double focal) { return 2 * std::atan(halfSensor() / focal) * 180.0 / kPi; }
-
-double focalForFieldOfView(double degrees) { return halfSensor() / std::tan(radians(degrees) / 2); }
-
-double fieldOfViewAcross(double focal, int width, int height) {
-    const double longSide = std::max(width, height);
-    return 2 * std::atan(halfSensor() / focal * width / longSide) * 180.0 / kPi;
-}
-
-double fieldOfViewDown(double focal, int width, int height) { return fieldOfViewAcross(focal, height, width); }
 
 std::optional<std::array<int, 2>> parseAspect(const QString &aspect) {
     const QStringList sides = aspect.split(QLatin1Char(':'));
@@ -101,12 +91,30 @@ QList<View> viewsFromText(const QString &text, QString *problem) {
         return fail(QStringLiteral("%1 views is over the limit of %2.").arg(list.size()).arg(kMaxViews));
     QList<View> views;
     for (qsizetype i = 0; i < list.size(); ++i) {
-        const QJsonObject o = list.at(i).toObject();
         const QString which = QStringLiteral("View %1").arg(i + 1);
+        if (!list.at(i).isObject())
+            return fail(QStringLiteral("%1 is not an object {yaw, pitch, roll, focal, aspect}.").arg(which));
+        const QJsonObject o = list.at(i).toObject();
         View view;
-        const auto number = [&](const char *name, double fallback) { return o.contains(QLatin1String(name)) ? o.value(QLatin1String(name)).toDouble(fallback) : fallback; };
+        // A key that is there must be a number (a text such as "90" is no number); one that is not there keeps its default.
+        QString wrong;
+        const auto number = [&](const char *name, double fallback) {
+            const QJsonValue value = o.value(QLatin1String(name));
+            if (value.isUndefined())
+                return fallback;
+            if (!value.isDouble() && wrong.isEmpty())
+                wrong = QStringLiteral("%1: %2 must be a number.").arg(which, QLatin1String(name));
+            return value.toDouble(fallback);
+        };
         view.camera = {number("yaw", 0), number("pitch", 0), number("roll", 0), number("focal", kDefaultFocal)};
-        view.aspect = o.contains(QLatin1String("aspect")) ? o.value(QLatin1String("aspect")).toString() : view.aspect;
+        if (const QJsonValue aspect = o.value(QLatin1String("aspect")); !aspect.isUndefined()) {
+            if (!aspect.isString() && wrong.isEmpty())
+                wrong = QStringLiteral("%1: aspect must be a text such as \"3:2\".").arg(which);
+            else if (aspect.isString())
+                view.aspect = aspect.toString();
+        }
+        if (!wrong.isEmpty())
+            return fail(wrong);
         if (!std::isfinite(view.camera.yaw) || !std::isfinite(view.camera.pitch) || !std::isfinite(view.camera.roll) || !std::isfinite(view.camera.focal))
             return fail(QStringLiteral("%1 has a number that is not finite.").arg(which));
         if (view.camera.pitch < -90 || view.camera.pitch > 90)

@@ -57,7 +57,6 @@ Item {
     readonly property real frameAspect: shape.height > 0 ? shape.width / shape.height : 1.5
     readonly property real fieldOfView: PanoramaGeometry.fieldOfView(camera.focal)
     readonly property var axes: PanoramaGeometry.axes(camera.yaw, camera.pitch, camera.roll)
-    readonly property alias image: panorama
     readonly property real band: 9 * look.unit
 
     Accessible.role: Accessible.Graphic
@@ -420,8 +419,8 @@ Item {
                 text: qsTr("Add view")
                 tip: qsTr("Keep this camera and start another view from it")
                 enabled: root.active
-                dimmed: root.views.length >= 32
-                onTapped: if (root.views.length < 32) root.added()
+                dimmed: root.views.length >= PanoramaGeometry.maxViews
+                onTapped: if (root.views.length < PanoramaGeometry.maxViews) root.added()
             }
         }
     }

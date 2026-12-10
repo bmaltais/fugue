@@ -10,6 +10,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <atomic>
 #include <cmath>
 
 #include <vips/vips8>
@@ -30,7 +31,7 @@ using panorama::Camera;
 
 namespace {
 
-constexpr double kPi = 3.14159265358979323846;
+using panorama::kPi;
 constexpr double kRadius = 2.0; // degrees: the discs' angular radius
 using Colour = std::array<float, 3>;
 
@@ -221,7 +222,6 @@ private slots:
         }
         QCOMPARE(std::round(panorama::fieldOfView(24)), 74.0); // 2 atan(18 / 24)
         QCOMPARE(std::round(panorama::fieldOfView(50)), 40.0);
-        QVERIFY(std::fabs(panorama::focalForFieldOfView(panorama::fieldOfView(35)) - 35) < 1e-9);
     }
 
     // The shape: the long side is the size, the short side follows the ratio, and the 36 mm is on the long side whichever way it lies.
@@ -231,9 +231,12 @@ private slots:
         QCOMPARE(*panorama::frameSize("21:9", 1024), (std::array<int, 2>{1024, 439}));
         QCOMPARE(*panorama::frameSize("1:1", 640), (std::array<int, 2>{640, 640}));
         QVERIFY(!panorama::frameSize("0:3", 1024).has_value() && !panorama::frameSize("wide", 1024).has_value());
-        // The same camera in a landscape and a portrait frame sees the same angle along the long side.
-        QVERIFY(std::fabs(panorama::fieldOfViewAcross(24, 1024, 576) - panorama::fieldOfViewDown(24, 576, 1024)) < 1e-9);
-        QVERIFY(panorama::fieldOfViewDown(24, 1024, 576) < panorama::fieldOfViewAcross(24, 1024, 576));
+        // The same camera in a landscape and a portrait frame sees the same angle along the long side (the tangent at its edge), and less
+        // along the short one.
+        const auto landscapeEdge = panorama::rayOf(24, 1024, 576, -0.5, 287.5), portraitEdge = panorama::rayOf(24, 576, 1024, 287.5, -0.5);
+        QVERIFY(std::fabs(landscapeEdge[0] + portraitEdge[1]) < 1e-9);
+        QVERIFY(std::fabs(std::atan(-landscapeEdge[0]) * 360 / kPi - panorama::fieldOfView(24)) < 1e-9);
+        QVERIFY(std::fabs(panorama::rayOf(24, 1024, 576, 511.5, -0.5)[1]) < std::fabs(landscapeEdge[0]));
         landsWhereTheMathsSays("east20", {0, 0, 0, 24}, 1024, 576);
         landsWhereTheMathsSays("up30", {0, 10, 0, 24}, 576, 1024); // portrait: the 36 mm is the height
         landsWhereTheMathsSays("east20", {5, 5, 10, 24}, 1024, 439);
@@ -368,13 +371,19 @@ private slots:
         QVERIFY(!ran.ok());
         QCOMPARE(ran.errors().first().code, QString("value_not_accepted"));
     }
-    void aViewAskingForMoreThanThePictureHoldsWarnsAndStillRuns() {
+    void viewsAskingForMoreThanThePictureHoldsWarnOnceAndStillRun() {
         NodeContext c = context(inputs({{{0, 0, 0, 24}, "3:2"}, {{0, 0, 0, 24}, "3:2"}}, 1024));
-        c.inputSizes.insert("picture", QSize(2048, 1024)); // 5.7 px a degree; a 74 degree view of 1024 px is 13.8
+        c.inputSizes.insert("picture", QSize(2048, 1024)); // 5.7 px a degree; a 74 degree view of 1024 px asks for 11.9 at its middle
         Errors found = m_kernels.node("fugue/panorama-view")->check(c);
-        QCOMPARE(found.size(), 2);
+        QCOMPARE(found.size(), 1);
         QCOMPARE(found.first().severity, Error::Severity::Warning);
-        QVERIFY(found.first().message.contains("View 1") && found.last().message.contains("View 2"));
+        QVERIFY2(found.first().message.contains("Views 1 and 2 ask for 11.9 pixels a degree and the picture holds 5.7"), qPrintable(found.first().message));
+        // Only the soft ones are named, and one of them is "View 2".
+        c.inputs.insert("views", Value(panorama::viewsToText({{{0, 0, 0, 10}, "3:2"}, {{0, 0, 0, 24}, "3:2"}})));
+        found = m_kernels.node("fugue/panorama-view")->check(c);
+        QCOMPARE(found.size(), 1);
+        QVERIFY2(found.first().message.contains("View 2 asks for 11.9"), qPrintable(found.first().message));
+        c.inputs.insert("views", Value(panorama::viewsToText({{{0, 0, 0, 24}, "3:2"}, {{0, 0, 0, 24}, "3:2"}})));
         c.inputSizes.insert("picture", QSize(8192, 4096)); // 22.8 px a degree: enough
         QVERIFY(m_kernels.node("fugue/panorama-view")->check(c).isEmpty());
         c.inputSizes.insert("picture", QSize(2048, 1024));
@@ -384,6 +393,109 @@ private slots:
         c.inputs.insert("picture", pictureOf(Pixels(512, 256, 3, 0.4f)));
         QVERIFY(m_kernels.node("fugue/panorama-view")->run(c).ok()); // it still runs
     }
+    // A check before a run sees `views` and `size` as nothing while their node upstream has not run: it says nothing of them then
+    // (scheduler.cpp, linkedInputs), and everything of them once they are known.
+    void aLinkedInputNotKnownYetIsNotAWrongOne() {
+        NodeContext c = context(inputs(QList<panorama::View>{panorama::View{}}, 128));
+        c.inputSizes.insert("picture", QSize(2000, 1000));
+        c.inputs.remove("views");
+        c.inputs.remove("size");
+        QCOMPARE(m_kernels.node("fugue/panorama-view")->check(c).size(), 2); // not linked: missing is wrong
+        c.linkedInputs = {"views", "size"};
+        QVERIFY2(m_kernels.node("fugue/panorama-view")->check(c).isEmpty(), "linked and not known yet");
+        c.inputs.insert("size", Value(20.0)); // known now, and wrong
+        QCOMPARE(m_kernels.node("fugue/panorama-view")->check(c).first().code, QString("value_out_of_range"));
+        c.inputs.insert("size", Value(256.0));
+        c.inputs.insert("views", Value(QString("[]")));
+        QCOMPARE(m_kernels.node("fugue/panorama-view")->check(c).first().code, QString("value_not_accepted"));
+    }
+    // The panorama is read as it is stored: 8-bit, 16-bit and gray pictures give the float picture's view (within what their steps lose),
+    // without a float copy of the whole panorama.
+    void aPanoramaIsReadInItsOwnStorage() {
+        const Camera camera{20, 10, 0, 24};
+        const Pixels floats = nodes::panoramaView(m_sphere, camera, 256, 171);
+        const vips::VImage sphere = vips::VImage::new_from_memory_copy(m_sphere.data.data(), m_sphere.data.size() * sizeof(float), m_sphere.width,
+                                                                       m_sphere.height, 3, VIPS_FORMAT_FLOAT);
+        const auto difference = [&](const vips::VImage &stored, const Pixels &want) {
+            const Result<nodes::PanoramaSource> source = nodes::PanoramaSource::of(Value(MediaHandle::fromImage(stored).value()), "picture");
+            Q_ASSERT(source.ok());
+            const Pixels view = nodes::panoramaView(source.value(), camera, 256, 171);
+            double worst = 0;
+            for (size_t i = 0; i < view.data.size(); ++i)
+                worst = std::max(worst, double(std::fabs(view.data[i] - want.data[i])));
+            return worst;
+        };
+        QVERIFY2(difference((sphere * 255.0 + 0.5).cast(VIPS_FORMAT_UCHAR), floats) < 1.5 / 255, "8-bit");
+        QVERIFY2(difference((sphere * 65535.0 + 0.5).cast(VIPS_FORMAT_USHORT), floats) < 1.5 / 65535, "16-bit");
+        QVERIFY2(difference(sphere, floats) < 1e-6, "float");
+        // Gray, and gray with alpha: the one band is red, green and blue; the alpha band is left out.
+        const vips::VImage grey = sphere.extract_band(0);
+        const Pixels greyWant = [&] {
+            Pixels p(m_sphere.width, m_sphere.height, 3);
+            for (int y = 0; y < p.height; ++y)
+                for (int x = 0; x < p.width; ++x)
+                    for (int c = 0; c < 3; ++c)
+                        p.at(x, y, c) = m_sphere.at(x, y, 0);
+            return nodes::panoramaView(p, camera, 256, 171);
+        }();
+        QVERIFY2(difference(grey, greyWant) < 1e-6, "gray");
+        QVERIFY2(difference(grey.bandjoin(grey * 0.5), greyWant) < 1e-6, "gray and alpha");
+    }
+
+    // A cancel is honoured inside a view: between rows, from the workers, so a big view stops at once.
+    void aCancelStopsAViewBetweenRows() {
+        std::atomic<int> asked{0};
+        const Pixels view = nodes::panoramaView(m_sphere, {0, 0, 0, 24}, 2048, 1366, [&] { return asked.fetch_add(1) >= 5; });
+        QVERIFY(asked.load() < 100); // it stopped long before the 1366 rows
+        QCOMPARE(view.at(1000, 1365, 0), 0.0f); // the last row was never made
+        // And a run of the node with a cancelled context says so, without making a view.
+        NodeContext c = context(inputs(QList<panorama::View>{panorama::View{}}, 1024));
+        c.cancelled = [] { return true; };
+        const Result<Values> ran = m_kernels.node("fugue/panorama-view")->run(c);
+        QVERIFY(!ran.ok());
+        QCOMPARE(ran.errors().first().code, QString("cancelled"));
+    }
+
+    // The most samples a side shrinks with the view's size, so a big view does not take tens of seconds; a small one keeps all eight.
+    void aBigViewHasASampleBudget() {
+        QCOMPARE(nodes::maxSamplesPerSide(1024, 683), nodes::kMaxSamples);
+        QCOMPARE(nodes::maxSamplesPerSide(2048, 1366), 4);
+        QCOMPARE(nodes::maxSamplesPerSide(4096, 2731), 2);
+        QCOMPARE(nodes::maxSamplesPerSide(4096, 4096), 1);
+    }
+
+    // The poles with an odd width: a row past the pole is the row beside it on the far side, and no column is exactly opposite, so the
+    // middle of the two beside it is. A picture that is a sine of the longitude (one up, one down, opposite) gives one value at the pole.
+    void aPanoramaOfOddWidthIsSmoothAtThePole() {
+        Pixels odd(21, 11, 3);
+        for (int y = 0; y < odd.height; ++y)
+            for (int x = 0; x < odd.width; ++x)
+                for (int c = 0; c < 3; ++c)
+                    odd.at(x, y, c) = 0.5f + 0.5f * float(std::cos(2 * kPi * (x + 0.5) / odd.width));
+        for (const double lon : {0.0, 0.3, 1.1, 2.5, -2.0}) { // at the pole itself, whichever longitude the read is told
+            const std::array<float, 3> at = nodes::panoramaSample(odd, lon, kPi / 2);
+            QVERIFY2(std::fabs(at[0] - 0.5f) < 0.01f, qPrintable(QString("%1 at longitude %2").arg(at[0]).arg(lon)));
+        }
+    }
+
+    // The manifest's limits are the code's: the face's chips and the `selected` input stop at the same count.
+    void theManifestHoldsTheLimitsOfTheCode() {
+        QFile file(fugueSourceDir() + "/src/nodes/manifests/panorama-view/node.json");
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QJsonObject manifest = QJsonDocument::fromJson(file.readAll()).object();
+        QJsonObject selected, size;
+        for (const QJsonValue &input : manifest.value("inputs").toArray()) {
+            if (input.toObject().value("name") == "selected")
+                selected = input.toObject();
+            if (input.toObject().value("name") == "size")
+                size = input.toObject();
+        }
+        QCOMPARE(selected.value("max").toInt(), panorama::kMaxViews - 1);
+        QCOMPARE(size.value("min").toInt(), panorama::kMinSide);
+        QCOMPARE(size.value("max").toInt(), panorama::kMaxSide);
+        QCOMPARE(QJsonDocument::fromJson(manifest.value("inputs").toArray().at(2).toObject().value("default").toString().toUtf8()).array().size(), 1);
+    }
+
     void viewsThatAreWrongSayWhat() {
         const auto problem = [&](const QString &text) {
             QString why;
@@ -395,6 +507,9 @@ private slots:
         QVERIFY(problem("[{\"focal\": 5}]").contains("outside 10 to 200"));
         QVERIFY(problem("[{\"pitch\": 95}]").contains("-90 to 90"));
         QVERIFY(problem("[{\"aspect\": \"7:3\"}]").contains("7:3"));
+        QVERIFY2(problem("[{\"yaw\": \"90\"}]").contains("View 1: yaw must be a number"), qPrintable(problem("[{\"yaw\": \"90\"}]")));
+        QVERIFY(problem("[{}, 5]").contains("View 2 is not an object"));
+        QVERIFY(problem("[{\"aspect\": 1.5}]").contains("aspect must be a text"));
         QString none;
         const QList<panorama::View> views = panorama::viewsFromText("[{\"yaw\": 400, \"aspect\": \"16:9\"}, {}]", &none);
         QCOMPARE(views.size(), 2);

@@ -27,10 +27,6 @@ double yawIn(double degrees) {
     return roundedTo(turned == -180.0 ? 180.0 : turned, 0.01);
 }
 
-} // namespace
-
-namespace {
-
 // The node's views as they are now, none when the face cannot edit them.
 QList<panorama::View> editableViews(const QVariantMap &now) {
     if (!now.value("editable").toBool())
