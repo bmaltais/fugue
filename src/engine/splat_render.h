@@ -61,7 +61,11 @@ view3d::Intrinsics frameIntrinsics(const view3d::Camera &camera, const view3d::S
 struct Contribution {
     std::vector<float> seen;   // the sum of its weights over the pixels: what it shows of itself
     std::vector<float> inside; // the same weights each times the mask at the pixel: what of it shows inside the mask
-    std::vector<float> full;   // the sum of its alphas over the pixels that are not yet opaque: what it would show with nothing in front
+    // What `seen` would be with nothing in front of the splat: the integral of its alpha over the plane, opacity * 2 pi
+    // sqrt(det V) of its Projected, whatever is hidden behind others in the picture. It ignores the frame's edges (a splat
+    // mostly outside the frame has a `seen` far under it) and the clamp at kMaxAlpha (it is a little over where the splat
+    // is nearly opaque), so a ratio of seen to full says how much of a splat is shown, to within those.
+    std::vector<float> full;
 };
 
 struct Frame {

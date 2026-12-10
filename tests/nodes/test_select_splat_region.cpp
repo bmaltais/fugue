@@ -29,10 +29,11 @@ constexpr int kEdge = 48; // the mask is white left of this column
 const QJsonObject kPose{{"yaw", 180.0}, {"pitch", 0.0}, {"distance", 3.0}, {"width", kSide}, {"height", kSide},
                         {"fx", 60.0},    {"fy", 60.0},   {"cx", 31.5},      {"cy", 31.5},     {"iou", 0.9}};
 
-// The Gaussian at column `u` of the view (on the row 31.5), `behind` units further than the plane 3 away, `sigma` pixels wide.
-void put(splats::Cloud &cloud, double u, double sigma, double behind, float opacity) {
-    cloud.xyz.insert(cloud.xyz.end(), {float((u - 31.5) * 3 / 60), 0.0f, float(behind)});
-    const float scale = float(sigma * 3 / 60);
+// The Gaussian at column `u` of the view (on the row 31.5, or `v` rows below it), `behind` units further than the plane 3 away, `sigma` pixels wide.
+void put(splats::Cloud &cloud, double u, double sigma, double behind, float opacity, double v = 0) {
+    const double depth = 3 + behind; // x and the scale are those of a point that far away, so it lands on the column and is that wide
+    cloud.xyz.insert(cloud.xyz.end(), {float((u - 31.5) * depth / 60), float(v * depth / 60), float(behind)});
+    const float scale = float(sigma * depth / 60);
     cloud.scale.insert(cloud.scale.end(), {scale, scale, scale});
     cloud.rotation.insert(cloud.rotation.end(), {1, 0, 0, 0});
     cloud.colour.insert(cloud.colour.end(), {0.5f, 0.5f, 0.5f});
@@ -76,6 +77,9 @@ class TestSelectSplatRegion : public QObject {
         put(cloud, kEdge - 3.5, 2, 0, 0.9f);
         for (std::size_t i = 0; i < more; ++i)
             put(cloud, 60.5, 2, 0, 0.9f);
+        return splat(name, cloud);
+    }
+    Value splat(const QString &name, const splats::Cloud &cloud) {
         const QString path = m_dir.filePath(name);
         std::string error;
         if (!splats::write(path.toStdString(), cloud, &error, {"made for the test"}))
@@ -83,17 +87,22 @@ class TestSelectSplatRegion : public QObject {
         return Value(QJsonObject{{"data", QStringLiteral("fugue/splat")}, {"path", path},
                                  {"meta", QJsonObject{{"photo", QStringLiteral("p")}, {"pose", kPose}}}});
     }
-    // White left of kEdge, black right of it, `side` pixels square.
-    Value mask(int side = kSide) {
-        const QString path = m_dir.filePath(QString("mask%1.png").arg(side));
+    // A grey mask `side` pixels square saved as `name`: white where `white(x)` says so, for the column x.
+    template <typename White>
+    Value maskFile(const QString &name, int side, White white) {
+        const QString path = m_dir.filePath(name);
         std::vector<unsigned char> pixels(std::size_t(side) * side);
         for (int y = 0; y < side; ++y)
             for (int x = 0; x < side; ++x)
-                pixels[std::size_t(y) * side + x] = x < kEdge * side / kSide ? 255 : 0;
+                pixels[std::size_t(y) * side + x] = white(x) ? 255 : 0;
         vips::VImage::new_from_memory(pixels.data(), pixels.size(), side, side, 1, VIPS_FORMAT_UCHAR)
             .copy(vips::VImage::option()->set("interpretation", VIPS_INTERPRETATION_B_W))
             .write_to_file(QFile::encodeName(path).constData());
         return Value(MediaHandle::probe(MediaType::Image, path, m_hashes).value());
+    }
+    // White left of kEdge, black right of it, `side` pixels square.
+    Value mask(int side = kSide) {
+        return maskFile(QString("mask%1.png").arg(side), side, [side](int x) { return x < kEdge * side / kSide; });
     }
     Result<Values> select(const Value &splat, Values more = {}) {
         more.insert("splat", splat);
@@ -166,12 +175,7 @@ private slots:
         const Result<Values> first = select(input, {{"feather", Value(0.0)}});
         QVERIFY(first.ok());
         // A second view that selects nothing (an empty mask) leaves the first selection as it was...
-        const QString path = m_dir.filePath("empty.png");
-        std::vector<unsigned char> black(std::size_t(kSide) * kSide, 0);
-        vips::VImage::new_from_memory(black.data(), black.size(), kSide, kSide, 1, VIPS_FORMAT_UCHAR)
-            .copy(vips::VImage::option()->set("interpretation", VIPS_INTERPRETATION_B_W))
-            .write_to_file(QFile::encodeName(path).constData());
-        const Value empty(MediaHandle::probe(MediaType::Image, path, m_hashes).value());
+        const Value empty = maskFile("empty.png", kSide, [](int) { return false; });
         const std::vector<float> kept = weights(input, {{"mask", empty}, {"region", first.value().value("region")}});
         const std::vector<float> was = read(first.value().value("region")).region;
         QCOMPARE(kept, was);
@@ -179,18 +183,39 @@ private slots:
         // ... and without the earlier one it selects none.
         QCOMPARE(weights(input, {{"mask", empty}})[Front], 0.0f);
         // Each takes the larger: the second view's mask selects the right part, the first one the left.
-        std::vector<unsigned char> right(std::size_t(kSide) * kSide, 0);
-        for (int y = 0; y < kSide; ++y)
-            for (int x = kEdge; x < kSide; ++x)
-                right[std::size_t(y) * kSide + x] = 255;
-        const QString rightPath = m_dir.filePath("right.png");
-        vips::VImage::new_from_memory(right.data(), right.size(), kSide, kSide, 1, VIPS_FORMAT_UCHAR)
-            .copy(vips::VImage::option()->set("interpretation", VIPS_INTERPRETATION_B_W))
-            .write_to_file(QFile::encodeName(rightPath).constData());
-        const std::vector<float> both = weights(input, {{"mask", Value(MediaHandle::probe(MediaType::Image, rightPath, m_hashes).value())},
-                                                        {"feather", Value(0.0)},
-                                                        {"region", first.value().value("region")}});
+        const Value right = maskFile("right.png", kSide, [](int x) { return x >= kEdge; });
+        const std::vector<float> both = weights(input, {{"mask", right}, {"feather", Value(0.0)}, {"region", first.value().value("region")}});
         QVERIFY(both[Front] > 0.99f && both[Outside] > 0.99f);
+    }
+
+    // The gate looks at how much of a Gaussian the view shows of what it would, not at the part of it that is still open to the eye.
+    void aGaussianMostlyBehindAnOpaqueOneWithATailPastItsEdgeIsHidden() {
+        splats::Cloud cloud;
+        for (int dv = -12; dv <= 12; dv += 2) // a disc of opaque Gaussians 12 pixels in radius round column 20.5
+            for (int du = -12; du <= 12; du += 2)
+                if (du * du + dv * dv <= 12 * 12)
+                    put(cloud, 20.5 + du, 2, 0, 1.0f, dv);
+        const std::size_t tail = cloud.opacity.size();
+        put(cloud, 26.5, 4, 1, 0.9f); // behind it, and 6 pixels in from its edge: about 3% of it shows, past the edge
+        const std::vector<float> w = weights(splat("tail.ply", cloud), {{"feather", Value(0.0)}});
+        QVERIFY2(w[tail] == 0.0f, qPrintable(QString::number(w[tail])));
+        QVERIFY2(*std::max_element(w.begin(), w.begin() + std::ptrdiff_t(tail)) > 0.9f, "the disc is taken");
+    }
+
+    void aGaussianBehindAThinSemiTransparentLayerIsKept() {
+        splats::Cloud cloud;
+        put(cloud, 20.5, 15, -0.5, 0.5f); // a veil: half of what is behind it shows over the whole of the Gaussian
+        put(cloud, 20.5, 3, 1, 0.9f);
+        const std::vector<float> w = weights(splat("veil.ply", cloud), {{"feather", Value(0.0)}});
+        QVERIFY2(w[1] > 0.99f, qPrintable(QString::number(w[1])));
+    }
+
+    void aRegionInputWithNoSelectionInItIsASentence() {
+        const Value input = splat("h.ply");
+        const Result<Values> made = select(input, {{"region", input}});
+        QVERIFY(!made.ok());
+        QCOMPARE(made.errors().first().input, QStringLiteral("region"));
+        QVERIFY(made.errors().first().message.endsWith('.'));
     }
 
     void aRegionOfAnotherCountOrAMissingInputIsASentence() {

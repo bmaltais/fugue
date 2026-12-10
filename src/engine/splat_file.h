@@ -18,7 +18,9 @@
 //
 //   property float region                     the share of the Gaussian that belongs to a selected region, 0..1
 //
-// (Select Splat Region, spec 14.7; a reader that does not know it skips it, as any other scalar property). The writer writes exactly this. The reader takes the properties in any order,
+// (Select Splat Region, spec 14.7; a reader that does not know it skips it, as any other scalar property). This reader takes it only as one
+// float property whose values all lie in 0..1 (to 1e-6); a `region` of another type, one that is there twice, or one with a value outside 0..1 or not a number is some other
+// file's label, not a weight: it is skipped like any scalar and the Cloud's `region` stays empty. The writer writes exactly this. The reader takes the properties in any order,
 // needs no normals, skips comments (the writer adds those it is given after the format line) and further scalar properties, and refuses a file with view-dependent colour
 // (f_rest_*), a list property, another element, a vertex of more than kMaxVertexBytes, a length that does not match and
 // a path that is not a regular file. Plain C++17, no Qt.

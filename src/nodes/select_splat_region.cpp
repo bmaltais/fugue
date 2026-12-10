@@ -67,6 +67,10 @@ public:
             const splats::Cloud before = splats::read(QFile::encodeName(path).toStdString(), &problem);
             if (!problem.empty())
                 return makeInputError(QStringLiteral("media_unreadable"), QStringLiteral("region"), QString::fromStdString(problem));
+            if (before.region.empty())
+                return makeInputError(QStringLiteral("value_not_accepted"), QStringLiteral("region"),
+                                      QStringLiteral("The region input is a splat with no selection in it."),
+                                      QStringLiteral("Use the region output of a Select Splat Region node."));
             if (before.count() != saved.count())
                 return makeInputError(QStringLiteral("value_not_accepted"), QStringLiteral("region"),
                                       QStringLiteral("The region is a selection of a splat of %1 Gaussians, and this splat has %2.")
@@ -77,7 +81,7 @@ public:
         }
 
         // The view of the splat at the mask's size, and what each Gaussian gave to it.
-        const splats::Cloud seen = splats::upright(saved, viewed->pose.yaw, viewed->pose.distance);
+        splats::Cloud seen = splats::upright(saved, viewed->pose.yaw, viewed->pose.distance);
         const view3d::Source source = view3d::windowed(viewed->photo, viewed->window);
         const view3d::Camera camera = cameraOf(context);
         splats::Options options;
@@ -94,13 +98,11 @@ public:
             for (std::size_t i = 0; i < weights.size(); ++i)
                 weights[i] = std::max(weights[i], earlier[i]);
 
-        // The view again with the selected Gaussians tinted, for a person to see what was taken.
-        splats::Cloud tinted = seen;
+        // The view again with the selected Gaussians tinted (in place: `seen` is not needed again), for a person to see what was taken.
         for (std::size_t i = 0; i < weights.size(); ++i)
             for (std::size_t c = 0; c < 3; ++c)
-                tinted.colour[i * 3 + c] += (kHighlight[c] - tinted.colour[i * 3 + c]) * kTint * weights[i];
-        tinted.region.clear();
-        const splats::Frame preview = renderCancellable(tinted, source, camera, mask.width, mask.height, context.cancelled);
+                seen.colour[i * 3 + c] += (kHighlight[c] - seen.colour[i * 3 + c]) * kTint * weights[i];
+        const splats::Frame preview = renderCancellable(seen, source, camera, mask.width, mask.height, context.cancelled);
         if (cancelled())
             return makeError(QStringLiteral("cancelled"), QStringLiteral("Select Splat Region was cancelled."));
         if (!preview.error.empty())
