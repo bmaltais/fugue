@@ -15,13 +15,9 @@
 
 #include "canvas_app.h"
 #include "engine/panorama_view.h"
-#include "run/canvas_runs.h"
-#include "run/run_service.h"
+#include "run_app.h"
 
 using namespace canvas_test;
-using fugue::CanvasRuns;
-using fugue::RunService;
-using fugue::RunSetup;
 
 namespace {
 
@@ -47,39 +43,6 @@ QString panoramaFile(const QString &path) {
 QJsonArray viewsOf(const CanvasModel &model) {
     return QJsonArray::fromVariantList(model.panoramaViews("look").value("views").toList());
 }
-
-struct RunApp {
-    App app;
-    std::unique_ptr<RunService> service;
-    std::unique_ptr<CanvasRuns> runs;
-
-    explicit RunApp(const QByteArray &graph) : app(load(graph), {}, Look{}) {
-        RunSetup setup;
-        setup.addNodeTypes = fugue::nodes::addBuiltinNodeTypes;
-        setup.addKernels = fugue::nodes::addBuiltinKernels;
-        setup.registerProviders = [](fugue::Registry &registry) { return registry.setProviders({}); };
-        const QString root = app.dir.path();
-        setup.runsRoot = root + "/runs";
-        setup.queueDir = root + "/queue";
-        setup.lockPath = root + "/engine.lock";
-        setup.cacheRoot = root + "/results";
-        setup.hashesPath = root + "/hashes.json";
-        setup.thumbnailDir = root + "/thumbnails";
-        setup.collectGarbage = false;
-        service = std::make_unique<RunService>(setup);
-        runs = std::make_unique<CanvasRuns>(&app.model, &app.workflows, service.get(), &app.registry);
-        runs->registerCommands(app.commands);
-        app.runs = runs.get();
-    }
-    ~RunApp() {
-        qDeleteAll(app.engine.rootObjects());
-        runs.reset();
-        service.reset();
-    }
-    int steps() const { return app.model.undoStack()->count(); }
-    QQuickItem *byName(const QString &name) const { return item(app.window->contentItem(), name); }
-    QPoint scene(QQuickItem *in, qreal x, qreal y) const { return in->mapToScene(QPointF(x, y)).toPoint(); }
-};
 
 } // namespace
 
@@ -256,6 +219,89 @@ private slots:
         QTRY_COMPARE(viewsOf(r.app.model).size(), 1);
         QCOMPARE(r.steps(), 6);
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // A wheel run or a key run waits half a second to be announced; whatever else happens in that time announces it first, so no zoom is
+    // lost: Add view, a chip, the shape, and a write from elsewhere (an undo, an agent, another window).
+    void aRunNotAnnouncedYetIsKeptByWhatComesNext() {
+        QTemporaryDir files;
+        RunApp r(graphOf(panoramaFile(files.filePath("a.png"))));
+        QVERIFY(r.app.open());
+        r.app.window->resize(1000, 700);
+        r.app.model.select({"look"});
+        QQuickItem *pointer = nullptr;
+        QTRY_VERIFY((pointer = r.byName("panoramaPointer")) && pointer->width() > 100);
+        const auto zoom = [&](int notches) {
+            const QPointF at = pointer->mapToScene(QPointF(pointer->width() / 2, pointer->height() / 2));
+            for (int i = 0; i < notches; ++i) {
+                QWheelEvent wheel(at, r.app.window->mapToGlobal(at), QPoint(), QPoint(0, 120), Qt::NoButton, {}, Qt::NoScrollPhase, false);
+                QCoreApplication::sendEvent(r.app.window, &wheel);
+                QTest::qWait(20);
+            }
+        };
+        const auto click = [&](const QString &name) {
+            QQuickItem *target = r.byName(name);
+            QVERIFY2(target, qPrintable(name));
+            QTest::mouseClick(r.app.window, Qt::LeftButton, {}, r.centre(target));
+        };
+        const auto focalOf = [&](int view) { return viewsOf(r.app.model).at(view).toObject().value("focal").toDouble(); };
+
+        // Add view straight after a zoom: the zoom is the first view's, and the copy has it too.
+        zoom(3);
+        click("panoramaAdd");
+        QTRY_COMPARE(viewsOf(r.app.model).size(), 2);
+        QVERIFY2(qAbs(focalOf(0) - 24 * std::pow(1.1, 3)) < 0.2, qPrintable(QString::number(focalOf(0))));
+        QVERIFY2(qAbs(focalOf(1) - focalOf(0)) < 0.01, qPrintable(QString::number(focalOf(1))));
+        QCOMPARE(r.steps(), 2);
+
+        // A chip straight after a zoom of the second view: the zoom is written before the first view is shown.
+        zoom(2);
+        click("panoramaChip0");
+        QTRY_COMPARE(r.app.model.panoramaViews("look").value("selected").toInt(), 0);
+        QVERIFY2(qAbs(focalOf(1) - 24 * std::pow(1.1, 5)) < 0.3, qPrintable(QString::number(focalOf(1))));
+        QCOMPARE(r.steps(), 4);
+
+        // The shape from the menu's own signal path is the same flush; a write from elsewhere keeps the pending zoom, on top of itself.
+        zoom(2);
+        QVERIFY(r.app.model.setPanoramaAspect("look", "16:9"));
+        QTRY_VERIFY2(qAbs(focalOf(0) - 24 * std::pow(1.1, 5)) < 0.3, qPrintable(QString::number(focalOf(0))));
+        QCOMPARE(viewsOf(r.app.model).at(0).toObject().value("aspect").toString(), QString("16:9"));
+        QCOMPARE(r.steps(), 6);
+
+        // Remove straight after a zoom: the zoom is written, then the view goes.
+        click("panoramaChip1");
+        QTRY_COMPARE(r.app.model.panoramaViews("look").value("selected").toInt(), 1);
+        const int steps = r.steps();
+        zoom(2);
+        click("panoramaRemove");
+        QTRY_COMPARE(viewsOf(r.app.model).size(), 1);
+        QCOMPARE(r.steps(), steps + 2);
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+    }
+
+    // The focal length field takes a number; letters are not one and change nothing (they were read as 0, which holds to 10 mm).
+    void theFocalFieldIgnoresWhatIsNotANumber() {
+        QTemporaryDir files;
+        RunApp r(graphOf(panoramaFile(files.filePath("a.png"))));
+        QVERIFY(r.app.open());
+        r.app.window->resize(1000, 700);
+        r.app.model.select({"look"});
+        QQuickItem *field = nullptr;
+        QTRY_VERIFY((field = r.byName("panoramaFocal")) && field->width() > 10);
+        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, r.centre(field));
+        QTRY_VERIFY(field->hasActiveFocus());
+        for (const char letter : QByteArray("abc"))
+            QTest::keyClick(r.app.window, letter);
+        QTest::keyClick(r.app.window, Qt::Key_Return);
+        QCOMPARE(r.steps(), 0);
+        QCOMPARE(viewsOf(r.app.model).first().toObject().value("focal").toDouble(), 24.0);
+        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, r.centre(field));
+        QTRY_VERIFY(field->hasActiveFocus());
+        for (const char digit : QByteArray("50"))
+            QTest::keyClick(r.app.window, digit);
+        QTest::keyClick(r.app.window, Qt::Key_Return);
+        QTRY_COMPARE(viewsOf(r.app.model).first().toObject().value("focal").toDouble(), 50.0);
+        QCOMPARE(r.steps(), 1);
     }
 };
 

@@ -16,7 +16,7 @@ import "widgets"
 // Input:  source (the panorama's file), fallback (a smaller copy of it for a file Qt cannot read), pixels (the file's size), views
 //         ([{yaw, pitch, roll, focal, aspect}]), selected, editable, problem (what is wrong with the views, said instead of the picture),
 //         wheelModifiers (held to let the wheel in; Qt.KeyboardModifierMask: any), ownWheel (off on a canvas card, which gives it the wheel).
-// Output: looked({yaw, pitch, roll, focal}) at the end of a drag, a typed focal length, a key, and half a second after the last wheel step
+// Output: looked({yaw, pitch, roll, focal}: the numbers the gesture changed) at the end of a drag, a typed focal length, a key, and half a second after the last wheel step
 //         of a run; shaped(aspect), added(), picked(index), removed(index), pressed, leave (Escape: the Graph's keys again).
 // On the software renderer there is no shader to draw with: it says so, and the rest still works.
 Item {
@@ -52,6 +52,7 @@ Item {
     readonly property var chosen: views[Math.min(selected, views.length - 1)] ?? ({yaw: 0, pitch: 0, roll: 0, focal: 24, aspect: "3:2"})
     // The camera as it is now: a gesture's, until it ends, else the selected view's.
     property var live: null
+    property var liveBase: null // the selected view's camera when `live` began: what a gesture changed is what differs from it
     readonly property var camera: live ?? chosen
     readonly property size shape: PanoramaGeometry.ratio(chosen.aspect)
     readonly property real frameAspect: shape.height > 0 ? shape.width / shape.height : 1.5
@@ -64,7 +65,10 @@ Item {
     Accessible.description: qsTr("Drag to look around, the wheel to zoom, Shift and the wheel to roll. The arrows look, plus and minus zoom.")
     activeFocusOnTab: true
 
-    onViewsChanged: stopGesture()
+    // The views changed under a gesture that is not announced yet (an undo, an agent's write, an edit elsewhere: the face's own writes
+    // flush first): the pending run is announced now, what it changed on top of what was written. Another view shown ends it: the run
+    // belongs to the view no longer shown. Later, not inside the change: the write answers with a change of the views again.
+    onViewsChanged: if (live !== null) Qt.callLater(flush)
     onSelectedChanged: stopGesture()
     function stopGesture() {
         wheelTimer.stop()
@@ -72,6 +76,8 @@ Item {
     }
     // Shows `changes` of the camera now; `flush` announces them.
     function aim(changes) {
+        if (live === null)
+            liveBase = {yaw: chosen.yaw, pitch: chosen.pitch, roll: chosen.roll, focal: chosen.focal}
         const next = Object.assign({yaw: camera.yaw, pitch: camera.pitch, roll: camera.roll, focal: camera.focal}, changes)
         next.pitch = Math.max(-90, Math.min(90, next.pitch))
         next.focal = Math.max(PanoramaGeometry.minFocal, Math.min(PanoramaGeometry.maxFocal, next.focal))
@@ -83,8 +89,13 @@ Item {
             return
         const done = live
         live = null
-        if (done.yaw !== chosen.yaw || done.pitch !== chosen.pitch || done.roll !== chosen.roll || done.focal !== chosen.focal)
-            root.looked(done)
+        const changed = {}
+        for (const key of ["yaw", "pitch", "roll", "focal"]) {
+            if (done[key] !== liveBase[key])
+                changed[key] = done[key]
+        }
+        if (Object.keys(changed).length > 0)
+            root.looked(changed)
     }
     // A step (a key or the wheel) shows at once and is announced after a pause, so a run of them is one undo step.
     function step(changes) {
@@ -296,8 +307,8 @@ Item {
                 Keys.onEscapePressed: { dirty = false; root.forceActiveFocus() }
                 function shown() { return String(Math.round(root.camera.focal * 10) / 10) }
                 function apply() {
-                    const typed = Number(text.replace(",", ".").replace(/[^0-9.\-]/g, ""))
-                    if (dirty && text !== "" && isFinite(typed)) {
+                    const typed = TypedNumber.parse(text) // NaN for empty or not a number: the focal length stays as it was
+                    if (dirty && isFinite(typed)) {
                         root.aim({focal: typed})
                         root.flush()
                     }
@@ -356,7 +367,7 @@ Item {
             parent: Overlay.overlay
             anchorWidth: Math.max(aspectChoice.width, 12 * root.look.unit)
             entries: PanoramaGeometry.aspects.map(a => ({text: a, value: a, checked: a === root.chosen.aspect}))
-            onPicked: value => { root.shaped(value); root.forceActiveFocus() }
+            onPicked: value => { root.flush(); root.shaped(value); root.forceActiveFocus() }
         }
     }
 
@@ -393,7 +404,7 @@ Item {
                 success: index === root.selected // the view shown: the quiet marking alone is faint on a dark card
                 enabled: root.active
                 tip: qsTr("View %1: %2, %3 mm").arg(index + 1).arg(root.views[index]?.aspect ?? "").arg(Math.round((root.views[index]?.focal ?? 0) * 10) / 10)
-                onTapped: root.picked(index)
+                onTapped: { root.flush(); root.picked(index) }
             }
         }
         Row {
@@ -409,7 +420,7 @@ Item {
                 danger: true
                 enabled: root.active
                 dimmed: root.views.length < 2
-                onTapped: if (root.views.length > 1) root.removed(root.selected)
+                onTapped: if (root.views.length > 1) { root.flush(); root.removed(root.selected) }
             }
             KitChip {
                 objectName: "panoramaAdd"
@@ -420,7 +431,7 @@ Item {
                 tip: qsTr("Keep this camera and start another view from it")
                 enabled: root.active
                 dimmed: root.views.length >= PanoramaGeometry.maxViews
-                onTapped: if (root.views.length < PanoramaGeometry.maxViews) root.added()
+                onTapped: if (root.views.length < PanoramaGeometry.maxViews) { root.flush(); root.added() }
             }
         }
     }

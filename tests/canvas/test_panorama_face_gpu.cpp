@@ -21,13 +21,9 @@
 #include "../readme_shot.h"
 #include "engine/panorama_view.h"
 #include "nodes/panorama_projection.h"
-#include "run/canvas_runs.h"
-#include "run/run_service.h"
+#include "run_app.h"
 
 using namespace canvas_test;
-using fugue::CanvasRuns;
-using fugue::RunService;
-using fugue::RunSetup;
 using fugue::nodes::Pixels;
 
 namespace {
@@ -109,38 +105,6 @@ QByteArray graphOf(const QString &file) {
 })").arg(file).toUtf8();
 }
 
-struct RunApp {
-    App app;
-    std::unique_ptr<RunService> service;
-    std::unique_ptr<CanvasRuns> runs;
-
-    explicit RunApp(const QByteArray &graph) : app(load(graph), {}, Look{"catppuccin", 8}) {
-        RunSetup setup;
-        setup.addNodeTypes = fugue::nodes::addBuiltinNodeTypes;
-        setup.addKernels = fugue::nodes::addBuiltinKernels;
-        setup.registerProviders = [](fugue::Registry &registry) { return registry.setProviders({}); };
-        const QString root = app.dir.path();
-        setup.runsRoot = root + "/runs";
-        setup.queueDir = root + "/queue";
-        setup.lockPath = root + "/engine.lock";
-        setup.cacheRoot = root + "/results";
-        setup.hashesPath = root + "/hashes.json";
-        setup.thumbnailDir = root + "/thumbnails";
-        setup.collectGarbage = false;
-        service = std::make_unique<RunService>(setup);
-        runs = std::make_unique<CanvasRuns>(&app.model, &app.workflows, service.get(), &app.registry);
-        runs->registerCommands(app.commands);
-        app.runs = runs.get();
-    }
-    ~RunApp() {
-        qDeleteAll(app.engine.rootObjects());
-        runs.reset();
-        service.reset();
-    }
-    QQuickItem *byName(const QString &name) const { return item(app.window->contentItem(), name); }
-    QPoint centre(QQuickItem *in) const { return in->mapToScene(QPointF(in->width() / 2, in->height() / 2)).toPoint(); }
-};
-
 // The mean difference per channel, 0..255, between two pictures of one size, leaving out `border` pixels all round.
 double meanDifference(const QImage &a, const QImage &b, int border) {
     double sum = 0;
@@ -172,7 +136,7 @@ private slots:
         QVERIFY(pano.save(shots + "/panorama.png", "PNG"));
         const Pixels source = pixelsOf(pano);
 
-        RunApp r(graphOf(file));
+        RunApp r(graphOf(file), Look{"catppuccin", 8});
         QVERIFY(r.app.open());
         r.app.window->resize(1100, 760);
         QTest::qWait(50);
