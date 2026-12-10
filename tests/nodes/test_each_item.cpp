@@ -42,13 +42,17 @@ struct Setup {
     std::shared_ptr<QStringList> items = std::make_shared<QStringList>(QStringList{"a", "b", "c"});
 };
 
-Setup addTypes(World &world) {
-    QFile file(QStringLiteral(":/fugue/nodes/each-item/node.json"));
+void addManifest(World &world, const QString &node) {
+    QFile file(QStringLiteral(":/fugue/nodes/%1/node.json").arg(node));
     if (!file.open(QIODevice::ReadOnly))
-        qFatal("the Each item manifest is not in the resources");
+        qFatal("the %s manifest is not in the resources", qPrintable(node));
     const Errors errors = world.registry.addManifest(QJsonDocument::fromJson(file.readAll()).object());
     if (hasErrors(errors))
-        qFatal("bad Each item manifest: %s", qPrintable(World::dump(errors)));
+        qFatal("bad %s manifest: %s", qPrintable(node), qPrintable(World::dump(errors)));
+}
+
+Setup addTypes(World &world) {
+    addManifest(world, QStringLiteral("each-item"));
     nodes::addSwitchKernels(world.kernels);
     Setup setup;
     const auto items = setup.items;
@@ -86,6 +90,20 @@ Setup addTypes(World &world) {
                    seen->add("whole:" + got.join(","));
                    return Values{{"text", got.join("+")}};
                });
+    // A list input that may be left out.
+    world.type("fugue/optional-gather",
+               "'inputs': [{'name': 'texts', 'type': 'text', 'list': true, 'optional': true}], 'outputs': [{'name': 'text', 'type': 'text'}]",
+               [seen](const NodeContext &context) -> Result<Values> {
+                   seen->add("optional:" + texts(context.input("texts")).join(","));
+                   return Values{{"text", texts(context.input("texts")).join("+")}};
+               });
+    // Limits that count what one run gets.
+    world.type("fugue/at-least-two",
+               "'inputs': [{'name': 'texts', 'type': 'text', 'list': true, 'min_items': 2}], 'outputs': [{'name': 'text', 'type': 'text'}]",
+               [](const NodeContext &context) -> Result<Values> { return Values{{"text", texts(context.input("texts")).join("+")}}; });
+    world.type("fugue/at-most-two",
+               "'inputs': [{'name': 'texts', 'type': 'text', 'list': true, 'max_items': 2}], 'outputs': [{'name': 'text', 'type': 'text'}]",
+               [](const NodeContext &context) -> Result<Values> { return Values{{"text", texts(context.input("texts")).join("+")}}; });
     world.type("fugue/lazy-side",
                "'inputs': [{'name': 'side', 'type': 'any', 'takes_list': true, 'lazy': true, 'optional': true}],"
                " 'outputs': [{'name': 'text', 'type': 'text', 'optional': true}]",
@@ -264,6 +282,115 @@ private slots:
             " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'k.text'}}}}"));
         QCOMPARE(ran.outcome.status, RunStatus::Ok);
         QCOMPARE(world.calls.count("k"), 4);
+    }
+
+    // Only the marked link maps: what the other links give goes to every run, in link order.
+    void aLinkBesideEachItemGoesToEveryRun() {
+        World world;
+        const Setup setup = addTypes(world);
+        world.type("fugue/style", "'inputs': [], 'outputs': [{'name': 'text', 'type': 'text'}]",
+                   [](const NodeContext &) -> Result<Values> { return Values{{"text", "S"}}; });
+        const Ran ran = world.run(world.graph(
+            "{'m': {'type': 'fugue/names'}, 'st': {'type': 'fugue/style'},"
+            " 'e': {'type': 'fugue/each-item', 'inputs': {'list': {'from': 'm.items'}}},"
+            " 'g': {'type': 'fugue/gather', 'inputs': {'texts': [{'from': 'e.items'}, {'from': 'st.text'}]}},"
+            " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'g.text'}}}}"));
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QCOMPARE(world.calls.count("g"), 3); // not one run per item of the joined list of four
+        QCOMPARE(sorted(setup.seen->runs), (QStringList{"list:a,S", "list:b,S", "list:c,S"}));
+        QCOMPARE(texts(ran.outcome.outputs.value("g").value("text")), (QStringList{"a+S", "b+S", "c+S"}));
+    }
+
+    void theOrderOfTheLinksIsKept() {
+        World world;
+        const Setup setup = addTypes(world);
+        world.type("fugue/style", "'inputs': [], 'outputs': [{'name': 'text', 'type': 'text', 'list': true}]",
+                   [](const NodeContext &) -> Result<Values> { return Values{{"text", list({"S", "T"})}}; });
+        const Ran ran = world.run(world.graph(
+            "{'m': {'type': 'fugue/names'}, 'st': {'type': 'fugue/style'},"
+            " 'e': {'type': 'fugue/each-item', 'inputs': {'list': {'from': 'm.items'}}},"
+            " 'g': {'type': 'fugue/gather', 'inputs': {'texts': [{'from': 'st.text'}, {'from': 'e.items'}]}},"
+            " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'g.text'}}}}"));
+        QCOMPARE(ran.outcome.status, RunStatus::Ok);
+        QCOMPARE(world.calls.count("g"), 3);
+        QCOMPARE(sorted(setup.seen->runs), (QStringList{"list:S,T,a", "list:S,T,b", "list:S,T,c"})); // a list of two beside it is whole, not mapped
+    }
+
+    void severalLinksFromEachItemAreZipped() {
+        World world;
+        const Setup setup = addTypes(world);
+        const QByteArray two =
+            "{'m': {'type': 'fugue/names'}, 'p': {'type': 'fugue/%1'},"
+            " 'e': {'type': 'fugue/each-item', 'inputs': {'list': {'from': 'm.items'}}},"
+            " 'f': {'type': 'fugue/each-item', 'inputs': {'list': {'from': 'p.items'}}},"
+            " 'g': {'type': 'fugue/gather', 'inputs': {'texts': [{'from': 'e.items'}, {'from': 'f.items'}]}},"
+            " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'g.text'}}}}";
+        const Ran zipped = world.run(world.graph(QByteArray(two).replace("%1", "pair-names")));
+        QCOMPARE(zipped.outcome.status, RunStatus::Ok);
+        QCOMPARE(sorted(setup.seen->runs), (QStringList{"list:a,x", "list:b,y", "list:c,z"}));
+        const Ran mismatch = world.run(world.graph(QByteArray(two).replace("%1", "two-names")));
+        QCOMPARE(mismatch.outcome.status, RunStatus::Failed);
+        QCOMPARE(mismatch.outcome.errors.first().code, QStringLiteral("list_length_mismatch"));
+        QCOMPARE(mismatch.outcome.errors.first().node, QStringLiteral("g"));
+    }
+
+    // The limits count what a run gets: one item for each marked link, and what the other links give.
+    void theItemLimitsCountWhatEachRunGets() {
+        World world;
+        addTypes(world);
+        world.type("fugue/style", "'inputs': [], 'outputs': [{'name': 'text', 'type': 'text', 'list': true}]",
+                   [](const NodeContext &) -> Result<Values> { return Values{{"text", list({"S", "T"})}}; });
+        const auto graph = [&](const QByteArray &type, const QByteArray &texts) {
+            return world.graph("{'m': {'type': 'fugue/names'}, 'st': {'type': 'fugue/style'},"
+                               " 'e': {'type': 'fugue/each-item', 'inputs': {'list': {'from': 'm.items'}}},"
+                               " 'k': {'type': 'fugue/" + type + "', 'inputs': {'texts': " + texts + "}},"
+                               " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'k.text'}}}}");
+        };
+        // One item a run is below a minimum of two, though the list holds three.
+        const Ran few = world.run(graph("at-least-two", "{'from': 'e.items'}"));
+        QCOMPARE(few.outcome.status, RunStatus::Failed);
+        QCOMPARE(few.outcome.errors.first().code, QStringLiteral("value_out_of_range"));
+        // Beside a list of two, each run has three: over a maximum of two.
+        const Ran many = world.run(graph("at-most-two", "[{'from': 'e.items'}, {'from': 'st.text'}]"));
+        QCOMPARE(many.outcome.status, RunStatus::Failed);
+        QCOMPARE(many.outcome.errors.first().code, QStringLiteral("value_out_of_range"));
+        // A minimum of two is met by the marked link and the list of two beside it.
+        const Ran met = world.run(graph("at-least-two", "[{'from': 'e.items'}, {'from': 'st.text'}]"));
+        QCOMPARE(met.outcome.status, RunStatus::Ok);
+    }
+
+    // Zero items through the link is zero runs, an optional input or not.
+    void anEmptyListIntoAnOptionalListInputSkipsTheNode() {
+        World world;
+        const Setup setup = addTypes(world);
+        *setup.items = {};
+        const Ran ran = world.run(world.graph(
+            "{'m': {'type': 'fugue/names'}, 'e': {'type': 'fugue/each-item', 'inputs': {'list': {'from': 'm.items'}}},"
+            " 'g': {'type': 'fugue/optional-gather', 'inputs': {'texts': {'from': 'e.items'}}},"
+            " 's': {'type': 'fugue/save', 'inputs': {'value': {'from': 'g.text'}}}}"));
+        QCOMPARE(ran.outcome.states.value("g"), NodeState::Skipped);
+        QCOMPARE(world.calls.count("g"), 0);
+    }
+
+    // A Pause (or Choose Images, Video Frame) keeps one answer for the node, which one of its per-item runs would give to the others.
+    void aNodeThatWaitsForAnAnswerCannotRunPerItem() {
+        World world;
+        addTypes(world);
+        addManifest(world, QStringLiteral("pause"));
+        const auto document = [](const QByteArray &pauseInput) {
+            return *Document::fromJson(json(
+                "{'fugue': 1, 'graph': {'nodes': {'m': {'type': 'fugue/names', 'version': '1.0.0', 'inputs': {}},"
+                " 'e': {'type': 'fugue/each-item', 'version': '1.0.0', 'inputs': {'list': {'from': 'm.items'}}},"
+                " 'p': {'type': 'fugue/pause', 'version': '1.1.0', 'inputs': {'value': {'from': '" + pauseInput + "'}}}}}}"));
+        };
+        const Compilation refused = compile(document("e.items"), world.registry);
+        QVERIFY(!refused.ok());
+        QCOMPARE(refused.errors().first().code, QStringLiteral("list_not_mapped"));
+        QCOMPARE(refused.errors().first().input, QStringLiteral("value"));
+        QVERIFY(refused.errors().first().message.contains(QStringLiteral("Pause")));
+        QVERIFY(refused.errors().first().hint.contains(QStringLiteral("before Each item")));
+        // The same list straight in is held whole, and fine.
+        QVERIFY(compile(document("m.items"), world.registry).ok());
     }
 
     void onlyABuiltInNodeMayMarkItsOutput() {

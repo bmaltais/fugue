@@ -16,15 +16,17 @@
 
 namespace {
 
-// Three pictures, a Choose Images that passes them on, an Image Grid with no gap, and a Save Image; `grid` is what feeds the Image Grid.
+// Three pictures, a Choose Images that passes them on, an Image Grid with no gap, and a Save Image; `gridImages` is the JSON the Image Grid's
+// `images` input holds, `between` the nodes put before it.
 QByteArray workflow(const QByteArray &gridImages, const QByteArray &between) {
     return R"({"fugue": 1, "graph": {"nodes": {
       "a": {"type": "fugue/load-image", "version": "1.1.0", "inputs": {"file": "pics/a.png"}},
       "b": {"type": "fugue/load-image", "version": "1.1.0", "inputs": {"file": "pics/b.png"}},
       "c": {"type": "fugue/load-image", "version": "1.1.0", "inputs": {"file": "pics/c.png"}},
+      "style": {"type": "fugue/load-image", "version": "1.1.0", "inputs": {"file": "pics/a.png"}},
       "pick": {"type": "fugue/choose-images", "version": "1.0.0", "inputs": {"images": [{"from": "a.image"}, {"from": "b.image"}, {"from": "c.image"}]}},
       )" + between + R"(
-      "grid": {"type": "fugue/image-grid", "version": "1.0.0", "inputs": {"images": {"from": ")" + gridImages + R"("}, "gap": 0}},
+      "grid": {"type": "fugue/image-grid", "version": "1.0.0", "inputs": {"images": )" + gridImages + R"(, "gap": 0}},
       "save": {"type": "fugue/save-image", "version": "1.1.0", "inputs": {"image": {"from": "grid.image"}, "name": "each"}}}}})";
 }
 
@@ -32,6 +34,8 @@ QByteArray workflow(const QByteArray &gridImages, const QByteArray &between) {
 const char *kPictures[][2] = {{"a", "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"},
                               {"b", "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNg+M8AAAICAQB7CYF4AAAAAElFTkSuQmCC"},
                               {"c", "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC"}};
+
+const char *kEach = R"("each": {"type": "fugue/each-item", "version": "1.0.0", "inputs": {"list": {"from": "pick.images"}}},)";
 
 // The size a PNG file says in its header.
 QSize pngSize(const QString &file) {
@@ -86,8 +90,10 @@ private slots:
         for (const auto &picture : kPictures)
             write(path(QStringLiteral("home/pics/%1.png").arg(picture[0])), QByteArray::fromBase64(picture[1]));
         write(path("home/each.fugue"),
-              workflow("each.items", R"("each": {"type": "fugue/each-item", "version": "1.0.0", "inputs": {"list": {"from": "pick.images"}}},)"));
-        write(path("home/plain.fugue"), workflow("pick.images", ""));
+              workflow(R"({"from": "each.items"})", kEach));
+        // Each item on one link and a picture on the other: every run gets its shot and the picture.
+        write(path("home/mixed.fugue"), workflow(R"([{"from": "each.items"}, {"from": "style.image"}])", kEach));
+        write(path("home/plain.fugue"), workflow(R"({"from": "pick.images"})", ""));
     }
     void cleanup() { QDir(path("home")).removeRecursively(); }
 
@@ -102,6 +108,17 @@ private slots:
         QCOMPARE(saved(), (QStringList{"each-2.png", "each-3.png", "each.png"}));
         for (const QString &name : saved())
             QCOMPARE(pngSize(path("home/Pictures/Fugue/" + name)), QSize(1, 1)); // each a grid of one picture
+    }
+
+    // Only the link from Each item maps: the picture on the other link goes to every run, so each grid has two pictures, not five joined into one list of
+    // five that maps into five runs.
+    void aPictureLinkedBesideEachItemGoesToEveryRun() {
+        QCOMPARE(fugue({"run", "mixed.fugue", "--wait", "--json", "--continue-pauses"}), 0);
+        QCOMPARE(saved(), (QStringList{"each-2.png", "each-3.png", "each.png"}));
+        for (const QString &name : saved()) {
+            const QSize size = pngSize(path("home/Pictures/Fugue/" + name));
+            QCOMPARE(size.width() * size.height(), 2); // each a grid of two pictures
+        }
     }
 };
 

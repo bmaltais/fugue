@@ -185,6 +185,9 @@ struct NodeType {
     const InputSpec *input(const QString &name) const;
     // The input that says how many items each run makes at the seeds of `seedInput` (InputSpec::countOf, 2.7), or null.
     const InputSpec *countFor(const QString &seedInput) const;
+    // The node stops for a person's answer (Pause, Choose Images, Video Frame): it has the internal input `resume` (#784). One answer is
+    // stored for the node, so it cannot run once per item of a list.
+    bool waitsForAnswer() const;
     const OutputSpec *output(const QString &name) const;
 
     // `<item>_<row>`.

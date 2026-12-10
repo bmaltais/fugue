@@ -255,6 +255,33 @@ QString RunTimeEstimate::line() const {
 
 namespace {
 
+// How many items the output an Each item link reads gives: what its `follows` inputs are linked to, each a single value (a mapped node's
+// result has as many items as the node has) or nothing when that is a list whose length only a run knows. `total` holds the nodes before it.
+std::optional<int> itemsGivenTo(const CompiledGraph &graph, const PortRef &from, const Registry &registry,
+                                const QMap<QString, std::optional<int>> &total) {
+    const auto node = graph.nodes.constFind(from.node);
+    const NodeType *type = node == graph.nodes.cend() ? nullptr : registry.nodeType(node->type);
+    const OutputSpec *output = type ? type->output(from.port) : nullptr;
+    if (!output)
+        return std::nullopt;
+    int items = 0;
+    int linked = 0;
+    for (const CompiledLink &link : node->links()) {
+        if (!output->follows.contains(link.input))
+            continue;
+        const auto above = graph.nodes.constFind(link.from.node);
+        const NodeType *aboveType = above == graph.nodes.cend() ? nullptr : registry.nodeType(above->type);
+        const OutputSpec *source = aboveType ? aboveType->output(link.from.port) : nullptr;
+        const std::optional<int> count = total.value(link.from.node, 1);
+        if (!source || source->type.list || !count)
+            return std::nullopt;
+        items += link.item >= 0 ? 1 : *count;
+        ++linked;
+    }
+    // Something written on the input that is not a link (a literal list) is not counted here.
+    return linked > 0 ? std::optional<int>(items) : std::nullopt;
+}
+
 // How many items a node has in all (a list it maps over, times its Count), from the graph, when the check did not plan its items:
 // nothing when that is not known before the run. `total` holds the nodes before it. A Count is the written one (a randomized seed does
 // not change it); a node fed a mapped node's result (an output that is not a list, from a node of several items) maps over those items,
@@ -284,8 +311,13 @@ std::optional<int> itemsIn(const CompiledGraph &graph, const QString &path, cons
         const auto from = graph.nodes.constFind(link.from.node);
         const NodeType *fromType = from == graph.nodes.cend() ? nullptr : registry.nodeType(from->type);
         const OutputSpec *output = fromType ? fromType->output(link.from.port) : nullptr;
-        if (spec && mapsWholeList(output, *spec))
-            return std::nullopt; // Each item makes it run per item of a list whose length only a run knows
+        if (spec && mapsWholeList(output, *spec)) { // Each item: one run per item of what it was given, when that is known
+            const std::optional<int> given = itemsGivenTo(graph, link.from, registry, total);
+            if (!given)
+                return std::nullopt;
+            lists = std::max(lists, *given);
+            continue;
+        }
         if (!spec || spec->type.list || spec->type.takesList || spec->lazy || spec->name == counted || link.item >= 0)
             continue;
         const std::optional<int> above = total.value(link.from.node, 1);

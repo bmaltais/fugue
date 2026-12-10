@@ -512,6 +512,11 @@ const InputSpec *NodeType::countFor(const QString &seedInput) const {
     return nullptr;
 }
 
+bool NodeType::waitsForAnswer() const {
+    const InputSpec *resume = input(QStringLiteral("resume"));
+    return resume && resume->internal;
+}
+
 const InputSpec *NodeType::input(const QString &name) const {
     for (const InputSpec &each : inputs)
         if (each.name == name)

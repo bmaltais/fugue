@@ -1594,6 +1594,11 @@ void CanvasModel::listItemsOf(Port &port, const Node &node, const InputSpec *spe
             row.source = itemSource(item.from());
             QSet<QString> seen;
             row.several = givesSeveral(item.from(), seen);
+            if (spec) {
+                const Node from = m_document.graph.nodes.value(item.from().node);
+                const NodeType *type = m_registry ? m_registry->nodeTypeFor(from.type, from.version.major) : nullptr;
+                row.eachItem = mapsWholeList(type ? type->output(item.from().port) : nullptr, *spec);
+            }
         } else {
             bool isDefault = false;
             row.source = displayValue(item, port, &isDefault);
@@ -1603,8 +1608,12 @@ void CanvasModel::listItemsOf(Port &port, const Node &node, const InputSpec *spe
     std::vector<bool> several;
     for (const Port::ItemRow &row : port.items)
         several.push_back(row.several);
-    for (int k = 0; k < int(port.items.size()); ++k)
-        port.items[size_t(k)].label = numberedLabel(spec, port, several, k);
+    for (int k = 0; k < int(port.items.size()); ++k) {
+        Port::ItemRow &row = port.items[size_t(k)];
+        // Each item's row is one item in every run, not a place in the list: "Picture (each item)". The rows after it keep their numbers.
+        row.label = row.eachItem ? tr("%1 (each item)").arg(itemLabelText(spec, port.label, port.type, QString()).trimmed())
+                                 : numberedLabel(spec, port, several, k);
+    }
     // The "+" row while the list can take another item.
     port.addRow = !(spec && spec->maxItems && int(items.size()) >= *spec->maxItems);
 }

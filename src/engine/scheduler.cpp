@@ -1268,16 +1268,70 @@ private:
 
     // --- mapping (2.7) ---
 
-    // Whether a link into `spec` comes from an `each_item` output, so that the input maps per item though it takes a whole list (2.7).
+    // Whether a link from `from` into `spec` is marked by Each item: it comes from an `each_item` output, so that the input maps per item
+    // though it takes a whole list (2.7).
+    bool linkMapsWholeList(const PortRef &from, const InputSpec &spec) const {
+        const auto source = m_nodes.constFind(from.node);
+        return source != m_nodes.cend() && source->type && mapsWholeList(source->type->output(from.port), spec);
+    }
+
+    // Whether any link into `spec` is marked.
     bool markedByEachItem(const NodeRun &n, const InputSpec &spec) const {
-        for (const CompiledLink &link : n.node->links()) {
-            if (link.input != spec.name)
-                continue;
-            const auto from = m_nodes.constFind(link.from.node);
-            if (from != m_nodes.cend() && from->type && mapsWholeList(from->type->output(link.from.port), spec))
+        for (const CompiledLink &link : n.node->links())
+            if (link.input == spec.name && linkMapsWholeList(link.from, spec))
                 return true;
-        }
         return false;
+    }
+
+    // One thing written on an input that takes several (a link, or a literal), in the order written, with the items it gives.
+    struct WrittenPart {
+        bool marked = false; // a link marked by Each item: its items are the runs
+        Value value;         // what it gives: a list, a single value or nothing
+    };
+
+    // What is written on `spec`, part by part (a list input takes several links and literals, 2.7).
+    QList<WrittenPart> writtenParts(const NodeRun &n, const InputSpec &spec) const {
+        const InputValue written = n.node->inputs.value(spec.name);
+        const QList<InputValue> each = written.kind() == InputValue::Kind::List ? written.items() : QList<InputValue>{written};
+        QList<WrittenPart> parts;
+        for (const InputValue &part : each) {
+            switch (part.kind()) {
+            case InputValue::Kind::Link: {
+                bool unknown = false;
+                parts.append({linkMapsWholeList(part.from(), spec), linkedValue(part.from(), unknown)});
+                break;
+            }
+            case InputValue::Kind::Literal:
+                parts.append({false, Value(part.literal())});
+                break;
+            case InputValue::Kind::Resource:
+                parts.append({false, Value(part.handle())});
+                break;
+            default:
+                break; // an `auto` value is a seed's, never a list item
+            }
+        }
+        return parts;
+    }
+
+    static int itemsOf(const Value &value) { return value.isList() ? int(value.items().size()) : (value.isEmpty() ? 0 : 1); }
+
+    // The name a marked part has in the plan of the node's runs: it maps by itself, zipped with the other lists, and runs get the input
+    // assembled from their item of it and what the other parts give.
+    static QString partName(const QString &input, int part) { return input + QLatin1Char('#') + QString::number(part); }
+
+    // The input's value in one run: the parts in the order written, a marked one as the run's item of it.
+    static Value assembled(const InputSpec &spec, const QList<WrittenPart> &parts, const Values &run) {
+        QList<Value> items;
+        for (int k = 0; k < parts.size(); ++k) {
+            const Value value = parts.at(k).marked ? run.value(partName(spec.name, k)) : parts.at(k).value;
+            if (value.isList())
+                items += value.items();
+            else if (!value.isEmpty())
+                items.append(value);
+        }
+        // A list input gets a list, even of one; an input that takes a list as it is, one item as that item (2.7).
+        return spec.type.list || items.size() != 1 ? Value::list(items) : items.first();
     }
 
     // The node's Count input (an input declared `count_of`, 6.1), or empty.
@@ -1305,18 +1359,63 @@ private:
             any = n.inputs.value(counted).number() != 1;
         }
         // The inputs the node has, a repeat's rows among them (3.2).
+        QList<std::pair<const InputSpec *, QList<WrittenPart>>> marked; // inputs that take a whole list, with a link Each item marks
         for (const InputSpec *spec : n.type->inputsOf(n.inputs)) {
-            // An input that takes a whole list maps only where Each item is linked to it (2.7).
-            const bool marked = markedByEachItem(n, *spec);
-            if ((!marked && (spec->type.list || spec->type.takesList)) || n.declined.contains(spec->name) || spec->name == counted)
+            if (n.declined.contains(spec->name) || spec->name == counted)
                 continue;
             const QString id = spec->type.type.id.mid(spec->type.type.id.lastIndexOf(QLatin1Char('/')) + 1);
-            request.inputs.append({spec->name, spec->label.isEmpty() ? spec->name : spec->label, id + QLatin1Char('s'), marked && spec->type.list});
+            const QString label = spec->label.isEmpty() ? spec->name : spec->label;
+            if (spec->type.list || spec->type.takesList) {
+                // It maps only over the links Each item marks (2.7): each is a list of its own in the plan, zipped with the others; what the
+                // other links give goes to every run, as one value of a mapped node does.
+                if (!markedByEachItem(n, *spec))
+                    continue;
+                QList<WrittenPart> parts = writtenParts(n, *spec);
+                for (int k = 0; k < parts.size(); ++k) {
+                    if (!parts.at(k).marked)
+                        continue;
+                    request.inputs.append({partName(spec->name, k), label, id + QLatin1Char('s')});
+                    request.values.insert(partName(spec->name, k), parts.at(k).value);
+                    any = any || parts.at(k).value.isList();
+                }
+                marked.append({spec, parts});
+                continue;
+            }
+            request.inputs.append({spec->name, label, id + QLatin1Char('s')});
             any = any || n.inputs.value(spec->name).isList();
         }
         if (!any)
             return std::nullopt;
-        return planMapping(request);
+        Result<MapPlan> planned = planMapping(request);
+        if (!planned.ok()) {
+            // An error that names the part names its input.
+            Error error = planned.error();
+            error.input = error.input.section(QLatin1Char('#'), 0, 0);
+            return Result<MapPlan>(error);
+        }
+        MapPlan plan = planned.value();
+        const auto settle = [&marked](Values &values) {
+            for (const auto &[spec, parts] : marked) {
+                values.insert(spec->name, assembled(*spec, parts, values));
+                for (int k = 0; k < parts.size(); ++k)
+                    values.remove(partName(spec->name, k));
+            }
+        };
+        QStringList over;
+        for (const QString &name : plan.over) {
+            const QString input = name.section(QLatin1Char('#'), 0, 0);
+            if (!over.contains(input))
+                over << input;
+        }
+        plan.over = over;
+        for (MapCall &call : plan.calls) {
+            settle(call.values);
+            QMap<QString, int> from;
+            for (auto it = call.from.cbegin(); it != call.from.cend(); ++it)
+                from.insert(it.key().section(QLatin1Char('#'), 0, 0), it.value());
+            call.from = from;
+        }
+        return Result<MapPlan>(plan);
     }
 
     // What the items of a mapped provider node would ask the provider for differently from the first (a model, a property), or empty:
@@ -2509,20 +2608,24 @@ private:
         }
         if (n.type)
             for (const InputSpec &spec : n.type->inputs)
-                if (spec.type.list && context.linkedInputs.contains(spec.name) && !markedByEachItem(n, spec))
-                    if (const std::optional<int> count = linkedItemCount(n.node->inputs.value(spec.name)))
+                if (spec.type.list && context.linkedInputs.contains(spec.name))
+                    if (const std::optional<int> count = linkedItemCount(spec, n.node->inputs.value(spec.name)))
                         context.linkedItems.insert(spec.name, *count);
         return context;
     }
 
     // How many items a list input's value will hold (2.7): a literal is one, a link one unless what it reads gives a list. Nothing
     // when that is not known before a run.
-    std::optional<int> linkedItemCount(const InputValue &value) const {
+    std::optional<int> linkedItemCount(const InputSpec &spec, const InputValue &value) const {
         const QList<InputValue> items = value.kind() == InputValue::Kind::List ? value.items() : QList<InputValue>{value};
         int count = 0;
         for (const InputValue &item : items) {
             if (item.kind() != InputValue::Kind::Link) {
                 count += item.isEmpty() ? 0 : 1;
+                continue;
+            }
+            if (linkMapsWholeList(item.from(), spec)) {
+                ++count; // a run gets one item of what Each item gives
                 continue;
             }
             const std::optional<int> given = itemsFrom(item.from());
@@ -2552,9 +2655,7 @@ private:
         }
         for (const CompiledLink &link : source->node->links()) {
             const InputSpec *spec = source->type->input(link.input);
-            const auto upstream = m_nodes.constFind(link.from.node);
-            const bool eachItem = spec && upstream != m_nodes.cend() && upstream->type && mapsWholeList(upstream->type->output(link.from.port), *spec);
-            if (!eachItem && (link.item >= 0 || (spec && (spec->type.list || spec->type.takesList))))
+            if (!(spec && linkMapsWholeList(link.from, *spec)) && (link.item >= 0 || (spec && (spec->type.list || spec->type.takesList))))
                 continue; // a list input takes a list whole, unless Each item is linked to it (2.7)
             if (itemsFrom(link.from) != std::optional<int>(1))
                 return std::nullopt;
@@ -2669,6 +2770,16 @@ private:
         return false;
     }
 
+    // What a link gives: the output it reads, or for a linked job what the node will make (the descriptor and the job to read it from).
+    Value linkedValue(const PortRef &from, bool &unknown) const {
+        const NodeRun &source = m_nodes.constFind(from.node).value();
+        if (source.phase != Phase::Finished && source.predictedValid)
+            return source.predicted.value(from.port);
+        if (source.state == NodeState::Stale)
+            unknown = true;
+        return source.outputs.value(from.port);
+    }
+
     // One input value as written in the graph, as a run-time value.
     Value resolveValue(NodeRun &n, const InputSpec &spec, const InputValue &written, bool &unknown) {
         switch (written.kind()) {
@@ -2697,15 +2808,8 @@ private:
             n.autoValues.insert(spec.name, seed);
             return Value(seed);
         }
-        case InputValue::Kind::Link: {
-            const PortRef from = written.from();
-            const NodeRun &source = m_nodes[from.node];
-            if (source.phase != Phase::Finished && source.predictedValid) // linked jobs: what the node will make, the descriptor and the job to read it from
-                return source.predicted.value(from.port);
-            if (source.state == NodeState::Stale)
-                unknown = true;
-            return source.outputs.value(from.port);
-        }
+        case InputValue::Kind::Link:
+            return linkedValue(written.from(), unknown);
         case InputValue::Kind::List: {
             QList<Value> items;
             for (const InputValue &item : written.items()) {
@@ -2733,12 +2837,14 @@ private:
     // What is wrong with a linked value for `spec`: a list's item count (min_items,
     // max_items, which the compiler cannot count through a link), and for a built-in type
     // (text, number, boolean) the rules checkLiteral applies to a literal, item by item.
-    Errors linkedValueProblems(const InputSpec &spec, const Value &value, bool mapped) const {
-        if (spec.type.list && value.isList() && !mapped) { // a mapped input's limit is for each run's one item
-            Errors counted = checkItemCount(spec, value.items().size());
+    // `perRun`: the items a run gets of a list input marked by Each item (one for each marked link), where the value is all its runs'.
+    Errors linkedValueProblems(const InputSpec &spec, const Value &value, std::optional<int> perRun) const {
+        if (spec.type.list && (value.isList() || perRun)) {
+            Errors counted = checkItemCount(spec, perRun ? *perRun : value.items().size());
             if (!counted.isEmpty()) {
                 for (Error &error : counted)
-                    error.hint = QStringLiteral("The list comes by a link: change it where it is made.");
+                    error.hint = perRun ? QStringLiteral("Each run gets one item from each Each item link, and what the other links give.")
+                                        : QStringLiteral("The list comes by a link: change it where it is made.");
                 return counted;
             }
         }
@@ -2784,6 +2890,19 @@ private:
                 resolved.unknown = true;
                 continue;
             }
+            // Each item with nothing to give is no runs, whether the input is optional or not (2.7).
+            std::optional<int> perRun;
+            if (linked && markedByEachItem(n, *spec)) {
+                int items = 0;
+                for (const WrittenPart &part : writtenParts(n, *spec)) {
+                    if (part.marked && itemsOf(part.value) == 0) {
+                        resolved.skipReason = QStringLiteral("upstream_empty");
+                        return resolved;
+                    }
+                    items += part.marked ? 1 : itemsOf(part.value);
+                }
+                perRun = items;
+            }
             // A linked empty list is an absent value, except on an input that takes a list as it is (a Switch side): there it is the value.
             const bool empty = value.isEmpty() || (value.isList() && value.items().isEmpty() && linked && !spec->type.takesList);
             if (empty && !spec->defaultValue.isUndefined()) {
@@ -2808,7 +2927,7 @@ private:
             // The compiler checked what was typed in; a value that came by link meets the
             // same rules (range, whole number, choices) before the kernel trusts it.
             if (linked) {
-                if (const Errors bad = linkedValueProblems(*spec, value, markedByEachItem(n, *spec)); !bad.isEmpty()) {
+                if (const Errors bad = linkedValueProblems(*spec, value, perRun); !bad.isEmpty()) {
                     resolved.problem = bad.first();
                     return resolved;
                 }

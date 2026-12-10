@@ -38,9 +38,6 @@ struct MapInput {
     QString name;  // the input's name, the key in the values
     QString label; // what a message calls it: "Latent"
     QString noun;  // what its items are, plural: "latents"
-    // The input takes a list (`list: true`) and maps only because Each item marks its link (2.7): a run gets its item as a list of one,
-    // as every run of a node with that input does, not as a bare value.
-    bool keepList = false;
 };
 
 // The Count of 2.7: the input that holds the count, and the seed input it steps.

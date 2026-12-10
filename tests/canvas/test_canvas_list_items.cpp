@@ -50,9 +50,9 @@ struct Fixture {
     CanvasModel canvas{&registry};
     CanvasGesture &g;
 
-    Fixture() : g(*canvas.gesture()) {
+    explicit Fixture(const char *text = doc) : g(*canvas.gesture()) {
         nodes::addBuiltinNodeTypes(registry);
-        const Result<Document> loaded = Document::load(QByteArray(doc));
+        const Result<Document> loaded = Document::load(QByteArray(text));
         if (!loaded.ok())
             qFatal("fixture does not load: %s", qPrintable(loaded.error().message));
         canvas.setDocument(loaded.value());
@@ -131,6 +131,24 @@ class TestCanvasListItems : public QObject {
     Q_OBJECT
 
 private slots:
+    // A link from Each item is a row that runs once per item, not a numbered item of one list: the row says so, and the rows after it keep
+    // their place in what each run gets (the picture beside it is the run's second).
+    void aRowFedByEachItemSaysItRunsPerItem() {
+        const char *withEach = R"({
+          "fugue": 1,
+          "graph": {"nodes": {
+            "a": {"type": "fugue/load-image", "version": "1.1.0", "inputs": {"file": "/pics/cat.png"}},
+            "b": {"type": "fugue/load-image", "version": "1.1.0", "inputs": {"file": "/pics/hat.png"}},
+            "each": {"type": "fugue/each-item", "version": "1.0.0", "inputs": {"list": {"from": "a.image"}}},
+            "enc": {"type": "fugue/text-encode", "version": "1.3.0",
+                    "inputs": {"prompt": "x", "references": [{"from": "each.items"}, {"from": "b.image"}]}}
+          }},
+          "layout": {"nodes": {"a": {"pos": [0, 0]}, "b": {"pos": [0, 300]}, "each": {"pos": [250, 0]}, "enc": {"pos": [500, 0]}}}
+        })";
+        Fixture f(withEach);
+        QCOMPARE(f.labels("enc", "references"), QStringList({"Picture (each item) ← Each item", "Picture 2 ← Load Image · hat.png"}));
+    }
+
     // Each linked item is a row under the label, named as the manifest's item_label says, with where it comes from; its wire
     // ends at its row, and the "+" row is under the last one. A node with nothing linked keeps the one port.
     void eachItemHasARowWhereItsWireEnds() {
