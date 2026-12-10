@@ -462,6 +462,27 @@ private slots:
         QVERIFY(!m.model->setViewCamera("view", {{"elevation", 5}}));
     }
 
+    // #1109: Render Splat passes its splat on, so its face is the viewport and a drag writes its own Yaw; a node whose camera comes
+    // from a link (Select Splat Region's `camera`) has a view nobody can drag.
+    void renderSplatIsAViewportAndALinkedCameraLocksIt() {
+        Model m;
+        const Result<Document> loaded = Document::load(R"({"fugue": 1, "graph": {"nodes": {
+            "render": {"type": "fugue/render-splat", "version": "1.1.0", "inputs": {"azimuth": 10}},
+            "select": {"type": "fugue/select-splat-region", "version": "1.1.0", "inputs": {"camera": {"from": "render.camera"}}},
+            "free": {"type": "fugue/select-splat-region", "version": "1.1.0", "inputs": {"azimuth": 5}}
+        }}, "layout": {"nodes": {"render": {"pos": [0, 0]}, "select": {"pos": [300, 0]}, "free": {"pos": [300, 300]}}}})");
+        QVERIFY(loaded.ok());
+        m.model->setDocument(loaded.value());
+        QVERIFY(m.model->isViewport("render"));
+        QVERIFY(m.model->viewCamera("render").value("editable").toBool());
+        QVERIFY(m.model->setViewCamera("render", {{"azimuth", -40.0}, {"elevation", 12.0}}));
+        QCOMPARE(m.model->viewCamera("render").value("camera").toMap().value("azimuth").toDouble(), -40.0);
+        QVERIFY(m.model->isViewport("select"));
+        QVERIFY(!m.model->viewCamera("select").value("editable").toBool());
+        QVERIFY(!m.model->setViewCamera("select", {{"azimuth", 30.0}}));
+        QVERIFY(m.model->viewCamera("free").value("editable").toBool()); // the same node with no camera linked is free
+    }
+
     // ---- Object to 3D: another photo is seen from its own view, in the step that brings it (fugue#952) ----
 
     void anotherPhotoResetsTheCameraOfObjectTo3dInTheSameStep() {

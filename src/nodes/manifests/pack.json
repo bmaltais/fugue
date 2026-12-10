@@ -335,6 +335,12 @@
       "name": "Gaussian splat"
     },
     {
+      "id": "fugue/camera",
+      "version": 1,
+      "kind": "data",
+      "name": "Camera"
+    },
+    {
       "id": "fugue/triposplat-model",
       "version": 1,
       "kind": "resource",

@@ -1,7 +1,7 @@
 {
   "manifest": 1,
   "id": "fugue/add-view",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "Add View",
   "description": "Adds one picture of a 3D character, with the camera and window it was made for, to the character's folder in the documents (Documents/Fugue/characters/<name>/views/ and views.json), to be refined from later. The folder is made when it is not there. The same picture, camera and window added again replaces its entry, so a rerun never piles up views. Its Character output goes to the next Add View, so views are added one after another.",
   "category": "Basic",
@@ -38,6 +38,13 @@
       "type": "image",
       "label": "Picture",
       "description": "The view: a picture of the character with transparency around it."
+    },
+    {
+      "name": "camera",
+      "type": "fugue/camera",
+      "label": "Camera",
+      "optional": true,
+      "description": "A camera and window from Render Splat's camera output. Linked, it replaces this node's Yaw, Pitch, Distance, Roll, target and window numbers, which then do nothing."
     },
     {
       "name": "azimuth",

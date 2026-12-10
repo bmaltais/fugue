@@ -1,9 +1,9 @@
 {
   "manifest": 1,
   "id": "fugue/render-splat",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "Render Splat",
-  "description": "Draws a 3D Gaussian splat (the splat output of Object to 3D) from a camera, or from a part of the view: a window. A small window, such as a head, is drawn at the full output size by moving the camera's frame onto it, not by cropping a bigger render, so it has all of those pixels to itself. The camera numbers are Object to 3D's (0 is the photo's own view); the window is fractions of the whole view from its top left corner. Outputs the picture and a mask of where the splat covers it. Runs on the processor, no model.",
+  "description": "Draws a 3D Gaussian splat (the splat output of Object to 3D) from a camera, or from a part of the view: a window. A small window, such as a head, is drawn at the full output size by moving the camera's frame onto it, not by cropping a bigger render, so it has all of those pixels to itself. The camera numbers are Object to 3D's (0 is the photo's own view); the window is fractions of the whole view from its top left corner. Outputs the picture, a mask of where the splat covers it, the splat itself (its face is the 3D viewport: drag it to choose the camera) and the camera and window the picture was drawn with, for Select Splat Region and Add View. Runs on the processor, no model.",
   "category": "Image/Transform",
   "keywords": [
     "3d",
@@ -181,6 +181,18 @@
       "role": "mask",
       "label": "Object",
       "description": "White where the splat covers the picture (its alpha)."
+    },
+    {
+      "name": "splat",
+      "type": "fugue/splat",
+      "label": "Splat",
+      "description": "The input splat as it came, so the node's face is the 3D viewport: drag it to choose the camera, then run to draw the view."
+    },
+    {
+      "name": "camera",
+      "type": "fugue/camera",
+      "label": "Camera",
+      "description": "The camera and window the view was drawn with. Wire it to Select Splat Region or Add View to give them exactly this camera."
     }
   ]
 }

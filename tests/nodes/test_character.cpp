@@ -20,6 +20,7 @@
 #include "engine/splat_file.h"
 #include "engine/vips.h"
 #include "nodes/builtin.h"
+#include "nodes/camera_view.h"
 #include "nodes/kernels.h"
 #include "nodes/pixel_io.h"
 
@@ -270,6 +271,9 @@ private slots:
         QVERIFY(loaded.ok());
         QVERIFY(!loaded.value().contains("photo"));
         QVERIFY(!loaded.value().contains("matte"));
+        // The scheduler fails a node that returns nothing for an output that is not optional: a character saved without them must load.
+        const NodeType *type = m_registry.nodeType(QStringLiteral("fugue/load-character"));
+        QVERIFY(type->output(QStringLiteral("photo"))->optional && type->output(QStringLiteral("matte"))->optional);
         QCOMPARE(loaded.value().value("notes").text(), QString());
         QVERIFY(loaded.value().value("splat").json().toObject().value("meta").toObject().contains("pose"));
 
@@ -390,6 +394,44 @@ private slots:
         QVERIFY(!made.ok());
         QVERIFY(made.errors().first().message.contains("views.json"));
         QCOMPARE(bytesOf(list.fileName()), QByteArray("{not a list"));
+    }
+
+    // #1109: a linked camera is the view's camera and window, over the node's own numbers: the entry (and so its id) is what the same
+    // numbers typed in make; a window outside the view is refused from the camera too, and not judged before the camera is known.
+    void aLinkedCameraReplacesTheViewsOwnCameraAndWindow() {
+        view3d::Camera camera;
+        camera.azimuth = 30;
+        camera.elevation = -5;
+        camera.roll = 2;
+        camera.distance = 0.8;
+        camera.targetX = 0.1;
+        camera.targetY = 0.2;
+        camera.targetZ = -0.1;
+        camera.lens = 1.5;
+        const view3d::Window window{0.1, 0.2, 0.5, 0.6};
+        const Result<Value> value = nodes::writeCameraValue(m_dir.path(), camera, window);
+        QVERIFY(value.ok());
+        const MediaHandle picture = viewPicture(61);
+        QVERIFY(addView("ViaCamera", picture, {{"camera", value.value()}, {"azimuth", Value(99.0)}, {"w", Value(0.25)}}).ok());
+        QVERIFY(addView("Typed", picture, {{"azimuth", Value(30.0)}, {"elevation", Value(-5.0)}, {"roll", Value(2.0)}, {"distance", Value(0.8)}, {"target_x", Value(0.1)},
+                                           {"target_y", Value(0.2)}, {"target_z", Value(-0.1)}, {"lens", Value(1.5)}, {"x", Value(0.1)}, {"y", Value(0.2)},
+                                           {"w", Value(0.5)}, {"h", Value(0.6)}}).ok());
+        const QJsonObject via = viewList("ViaCamera").first().toObject(), typed = viewList("Typed").first().toObject();
+        QCOMPARE(via, typed);
+        QCOMPARE(via.value("camera").toObject().value("azimuth").toDouble(), 30.0);
+
+        const view3d::Window outside{0.8, 0.0, 0.5, 1.0}; // 0.8 + 0.5 is past the view's edge
+        const Result<Value> wide = nodes::writeCameraValue(m_dir.path(), camera, outside);
+        const Result<Values> refused = addView("ViaCamera", picture, {{"camera", wide.value()}});
+        QVERIFY(!refused.ok());
+        QCOMPARE(refused.errors().first().input, QStringLiteral("w"));
+        NodeContext check = context("fugue/add-view", {{"character", Value(QStringLiteral("ViaCamera"))}, {"x", Value(5.0)}});
+        QVERIFY(!m_kernels.node("fugue/add-view")->check(check).isEmpty()); // its own window is judged...
+        check.linkedInputs.insert("camera");
+        QVERIFY(m_kernels.node("fugue/add-view")->check(check).isEmpty()); // ... until a camera that will replace it is wired in
+        const Result<Values> notCamera = addView("ViaCamera", picture, {{"camera", m_splat}});
+        QVERIFY(!notCamera.ok());
+        QCOMPARE(notCamera.errors().first().input, QStringLiteral("camera"));
     }
 
     // #1100: Add View x3, then Save (over the views-only folder, no Overwrite), then Load: the pictures, cameras, weights and order come back.

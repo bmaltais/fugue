@@ -51,14 +51,24 @@ public:
             return makeInputError(QStringLiteral("media_unreadable"), QStringLiteral("splat"), QString::fromStdString(problem));
 
         const view3d::FrameSize size = outputSize(context, viewed->window, viewed->frame);
+        const view3d::Camera camera = cameraOf(context);
         const splats::Frame drawn = renderCancellable(splats::upright(saved, viewed->pose.yaw, viewed->pose.distance),
-                                                      view3d::windowed(viewed->photo, viewed->window), cameraOf(context),
+                                                      view3d::windowed(viewed->photo, viewed->window), camera,
                                                       size.width, size.height, context.cancelled);
         if (context.cancelled && context.cancelled())
             return makeError(QStringLiteral("cancelled"), QStringLiteral("Render Splat was cancelled."));
         if (!drawn.error.empty())
             return makeError(QStringLiteral("node_failed"), QString::fromStdString(drawn.error));
-        return splatViewOutputs(drawn);
+        Result<Values> values = splatViewOutputs(drawn);
+        if (!values)
+            return values;
+        const Result<Value> numbers = writeCameraValue(context.workDir, camera, viewed->window);
+        if (!numbers)
+            return numbers.errors();
+        // The splat goes on as it came (its face is the viewport the camera is moved in), and the camera it was drawn with beside it.
+        values->insert(QStringLiteral("splat"), context.input(QStringLiteral("splat")));
+        values->insert(QStringLiteral("camera"), numbers.value());
+        return values;
     }
 
     PictureSizes outputSizes(const NodeContext &context) const override {

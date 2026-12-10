@@ -45,7 +45,11 @@ std::vector<float> weightsOf(const splats::Contribution &given, std::size_t coun
 
 class SelectSplatRegionKernel : public NodeKernel {
 public:
-    Result<Values> run(const NodeContext &context) override {
+    Result<Values> run(const NodeContext &asked) override {
+        const Result<NodeContext> laid = withCamera(asked); // a linked camera replaces the camera and window numbers
+        if (!laid)
+            return laid.errors();
+        const NodeContext &context = *laid;
         const Result<SplatPhoto> viewed = splatPhoto(context);
         if (!viewed)
             return viewed.errors();
