@@ -12,33 +12,18 @@ namespace fugue::nodes {
 namespace {
 
 // The error of a painted mask file that is not there: one text for run and check.
-std::optional<Error> paintedFileMissing(const QString &file) {
+std::optional<Error> paintedFileMissing(const QString &file, const QString &input) {
     if (QFileInfo(file).isFile())
         return std::nullopt;
-    return makeInputError(QStringLiteral("file_not_found"), QStringLiteral("mask"),
-                          QStringLiteral("The painted mask %1 is not there.").arg(file), QStringLiteral("Paint the mask again."));
+    return makeInputError(QStringLiteral("file_not_found"), input, QStringLiteral("The painted mask %1 is not there.").arg(file),
+                          QStringLiteral("Paint the mask again."));
 }
 
 // The painted mask the `mask` input names, as one channel at the size of `picture`; an empty buffer
 // (no width) when nothing is painted.
 Result<Pixels> readPainted(const NodeContext &context, const MediaHandle &picture, Errors &warnings) {
-    QString file = context.input(QStringLiteral("mask")).text();
-    if (file.trimmed().isEmpty())
-        return Pixels();
-    if (context.roots) {
-        // Read the path that was checked, so check and use cannot disagree.
-        const Result<QString> readable = context.roots->checkRead(file, QStringLiteral("mask"));
-        if (!readable)
-            return readable.errors();
-        file = readable.value();
-    }
-    if (const std::optional<Error> missing = paintedFileMissing(file))
-        return *missing;
-    const Result<MediaHandle> media = MediaHandle::probe(MediaType::Image, file, *context.hashes);
-    if (!media)
-        return media.errors();
-    Result<Pixels> loaded = maskOf(Value(media.value()), QStringLiteral("mask"));
-    if (!loaded.ok())
+    Result<Pixels> loaded = readPaintedMask(context, QStringLiteral("mask"));
+    if (!loaded.ok() || loaded.value().width == 0)
         return loaded;
     Pixels mask = std::move(loaded.value());
     if (mask.width != picture.width() || mask.height != picture.height()) {
@@ -78,9 +63,28 @@ public:
 
 } // namespace
 
-std::optional<Error> missingPaintedMask(const NodeContext &context) {
-    const QString file = context.input(QStringLiteral("mask")).text();
-    return file.trimmed().isEmpty() ? std::nullopt : paintedFileMissing(file);
+std::optional<Error> missingPaintedMask(const NodeContext &context, const QString &input) {
+    const QString file = context.input(input).text();
+    return file.trimmed().isEmpty() ? std::nullopt : paintedFileMissing(file, input);
+}
+
+Result<Pixels> readPaintedMask(const NodeContext &context, const QString &input) {
+    QString file = context.input(input).text();
+    if (file.trimmed().isEmpty())
+        return Pixels();
+    if (context.roots) {
+        // Read the path that was checked, so check and use cannot disagree.
+        const Result<QString> readable = context.roots->checkRead(file, input);
+        if (!readable)
+            return readable.errors();
+        file = readable.value();
+    }
+    if (const std::optional<Error> missing = paintedFileMissing(file, input))
+        return *missing;
+    const Result<MediaHandle> media = MediaHandle::probe(MediaType::Image, file, *context.hashes);
+    if (!media)
+        return media.errors();
+    return maskOf(Value(media.value()), input);
 }
 
 Result<Pixels> paintedMask(const NodeContext &context, const MediaHandle &picture, Errors &warnings) {

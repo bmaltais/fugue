@@ -1,5 +1,13 @@
 ### When to use
-You want to change only one part of a 3D splat from **Object to 3D**: a face, a hand. Paint that part on a picture of the splat (a **Render Splat** view), and this node tells each Gaussian how much of it lies under the paint. A later node can then work on the selected Gaussians and leave the rest alone. No model runs and no GPU is needed.
+You want to change only one part of a 3D splat from **Object to 3D**: a face, a hand. Paint that part on the node's own 3D view, or on a picture of the splat (a **Render Splat** view) wired to **Mask**, and this node tells each Gaussian how much of it lies under the paint. A later node can then work on the selected Gaussians and leave the rest alone. No model runs and no GPU is needed.
+
+### Paint it on the node
+Run the node once (**Show splat**). Its face is then the splat in 3D with a tool strip at the left:
+- **Rotate** turns the view as in any 3D view.
+- **Frame** drags a box that fills the mask (Alt erases).
+- **Brush** and **Eraser** paint and remove by hand.
+
+The paint is kept with the node. Run again, and the selected Gaussians show pink on the face, so you can add to them or take from them. Rotating the view, or changing a camera or window number, takes the paint away (Ctrl+Z brings it back). **Clear mask** empties it. With no paint and nothing wired to **Mask** the node selects nothing. Wire a mask, or a **Camera**, and the node uses that instead and the paint tools are off.
 
 ### The camera
 Wire the **Camera** output of the Render Splat that made the view to **Camera**: it is then exactly that camera and window, and the numbers on this node do nothing. Without it, set the same Yaw, Pitch, Distance, Roll, target and window as the Render Splat view the mask was painted on. The splat is drawn from that camera at the mask's size, so the mask and the view have the same pixels. A mask painted on another view selects the wrong Gaussians.

@@ -103,6 +103,9 @@ Frame render(const Cloud &cloud, const view3d::Source &source, const view3d::Cam
 //   the photo's camera is Camera{};
 //   TripoSplat-Training's yaw + a, pitch + e is azimuth = -a, elevation = e.
 Cloud upright(const Cloud &saved, double yawDegrees, double distance);
+// The colours of the Gaussians a selection holds (`cloud.region`, 0..1) moved towards a highlight by their weight, so a person sees what was taken: what
+// the Select Splat Region preview and the viewport's splat (canvas/splat_data.h) both draw. No selection: nothing changes.
+void tintRegion(Cloud &cloud);
 // The turn about y that upright() makes, in radians: the file's frame to the view's. The same for any distance.
 double uprightTurn(double yawDegrees);
 

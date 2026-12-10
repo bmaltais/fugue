@@ -4,6 +4,8 @@
 // composited with (its alpha times the transparency in front of it) over the frame and over the frame under the mask, and the
 // weight is the second over the first. A Gaussian the view hides (little of it shows through what is in front) or does not
 // see gets 0, so a mask on a face does not take the head behind it. An earlier selection of the same splat is kept by max.
+// The mask is a linked or given `mask`, else the one painted on the node's own face (`painted`, a file in the inputs folder, at the frame's size
+// for the photo: view3d::frameSize), else an empty one, which selects nothing.
 
 #include <QDir>
 #include <QFile>
@@ -19,6 +21,7 @@
 #include "engine/splat_render.h"
 #include "nodes/camera_view.h"
 #include "nodes/kernels.h"
+#include "nodes/mask_input.h"
 #include "nodes/mask_ops.h"
 #include "nodes/pixel_io.h"
 
@@ -29,8 +32,7 @@ namespace {
 constexpr float kSeenEpsilon = 1e-4f;    // a Gaussian that gave the frame less than this (in pixels of full weight) is not in the view
 constexpr float kMinShown = 0.1f;        // a Gaussian showing less of itself than this share of what it would with nothing in front is hidden
 constexpr int kMaxFeather = 256;
-constexpr float kHighlight[3] = {1.0f, 0.1f, 0.9f}; // what the preview tints the selected Gaussians towards
-constexpr float kTint = 0.75f;                      // ... at most this far
+constexpr double kPaintedAspectSlack = 0.02; // a painted mask's shape may differ from the frame's by this much (rounding to whole pixels)
 
 // The weight of each Gaussian from what the render says it gave the frame and the mask.
 std::vector<float> weightsOf(const splats::Contribution &given, std::size_t count) {
@@ -43,8 +45,33 @@ std::vector<float> weightsOf(const splats::Contribution &given, std::size_t coun
     return weights;
 }
 
+// The mask the node selects by: the `mask` input when it has a picture, else the painted one, else an empty one of the frame's size.
+Result<Pixels> maskFor(const NodeContext &context, const SplatPhoto &viewed) {
+    if (context.input(QStringLiteral("mask")).isMedia())
+        return maskOf(context.input(QStringLiteral("mask")), QStringLiteral("mask"));
+    const QString painted = QStringLiteral("painted");
+    Result<Pixels> read = readPaintedMask(context, painted);
+    if (!read)
+        return read;
+    Pixels &mask = read.value();
+    if (mask.width == 0)
+        return Pixels(viewed.frame.width, viewed.frame.height, 1, 0.0f);
+    const double drawn = double(mask.width) / mask.height, frame = double(viewed.frame.width) / viewed.frame.height;
+    if (std::abs(drawn / frame - 1) > kPaintedAspectSlack)
+        return makeInputError(QStringLiteral("value_not_accepted"), painted,
+                              QStringLiteral("The painted mask is %1 x %2 and the view is %3 x %4: not the same shape.")
+                                  .arg(mask.width).arg(mask.height).arg(viewed.frame.width).arg(viewed.frame.height),
+                              QStringLiteral("Paint the mask again on this splat."));
+    return read;
+}
+
 class SelectSplatRegionKernel : public NodeKernel {
 public:
+    Errors check(const NodeContext &context) const override {
+        const std::optional<Error> missing = missingPaintedMask(context, QStringLiteral("painted"));
+        return missing ? Errors{*missing} : Errors{};
+    }
+
     Result<Values> run(const NodeContext &asked) override {
         const Result<NodeContext> laid = withCamera(asked); // a linked camera replaces the camera and window numbers
         if (!laid)
@@ -53,7 +80,7 @@ public:
         const Result<SplatPhoto> viewed = splatPhoto(context);
         if (!viewed)
             return viewed.errors();
-        const Result<Pixels> painted = maskOf(context.input(QStringLiteral("mask")), QStringLiteral("mask"));
+        const Result<Pixels> painted = maskFor(context, *viewed);
         if (!painted)
             return painted.errors();
         const int feather = std::clamp(toInt(context.input(QStringLiteral("feather"))), 0, kMaxFeather);
@@ -103,9 +130,8 @@ public:
                 weights[i] = std::max(weights[i], earlier[i]);
 
         // The view again with the selected Gaussians tinted (in place: `seen` is not needed again), for a person to see what was taken.
-        for (std::size_t i = 0; i < weights.size(); ++i)
-            for (std::size_t c = 0; c < 3; ++c)
-                seen.colour[i * 3 + c] += (kHighlight[c] - seen.colour[i * 3 + c]) * kTint * weights[i];
+        seen.region = weights;
+        splats::tintRegion(seen);
         const splats::Frame preview = renderCancellable(seen, source, camera, mask.width, mask.height, context.cancelled);
         if (cancelled())
             return makeError(QStringLiteral("cancelled"), QStringLiteral("Select Splat Region was cancelled."));

@@ -94,6 +94,7 @@ std::shared_ptr<SplatData> loadSplat(const SplatSpec &spec, std::uint64_t most) 
             return out;
         }
         cloud = splats::upright(cloud, spec.yaw, spec.source.pivot);
+        splats::tintRegion(cloud); // a selection (Select Splat Region's region output) shows tinted
         fill(*out, cloud);
     } catch (const std::bad_alloc &) {
         out = std::make_shared<SplatData>();

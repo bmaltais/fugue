@@ -9,6 +9,7 @@
 #include <QtTest>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -97,6 +98,27 @@ private slots:
             QVERIFY(std::abs(xy - expected->xy) < 1e-3 * (expected->xx + expected->yy));
         }
         QVERIFY(seen > 250);
+    }
+
+    // #1110: a splat that carries a selection (Select Splat Region's region output) is drawn with the selected Gaussians tinted, as its preview is.
+    void aSelectionIsTintedInTheViewportsTexels() {
+        QTemporaryDir dir;
+        splats::Cloud cloud = splat_scene::make(10);
+        const QString plain = written(dir, cloud, "plain.ply");
+        cloud.region.assign(cloud.count(), 0.0f);
+        cloud.region[0] = 1.0f;
+        const QString selected = written(dir, cloud, "selected.ply");
+        const auto before = loadSplat(splatSpec(specMap(plain))), after = loadSplat(splatSpec(specMap(selected)));
+        QCOMPARE(before->count(), std::size_t(10));
+        QCOMPARE(after->count(), before->count());
+        const auto colour = [](const SplatData &data, std::size_t i) { // the red, green and blue the shader fetches
+            const float *t = &data.texels[i * 4 * kSplatTexels];
+            return std::array<float, 3>{t[1 * 4 + 3], t[2 * 4 + 3], t[3 * 4 + 3]};
+        };
+        QVERIFY(colour(*after, 0) != colour(*before, 0));
+        QVERIFY(colour(*after, 0)[1] < colour(*before, 0)[1] || colour(*after, 0)[0] > colour(*before, 0)[0]); // towards the pink highlight
+        for (std::size_t i = 1; i < before->count(); ++i)
+            QCOMPARE(colour(*after, i), colour(*before, i));
     }
 
     void theyAreBlendedFurthestFirstInTheRendersOrder() {

@@ -402,4 +402,17 @@ Cloud upright(const Cloud &saved, double yawDegrees, double distance) {
     return out;
 }
 
+namespace {
+constexpr float kHighlight[3] = {1.0f, 0.1f, 0.9f}; // what a selected Gaussian is tinted towards
+constexpr float kTint = 0.75f;                      // ... at most this far
+} // namespace
+
+void tintRegion(Cloud &cloud) {
+    if (!cloud.whole() || cloud.region.empty())
+        return;
+    for (std::size_t i = 0; i < cloud.count(); ++i)
+        for (std::size_t c = 0; c < 3; ++c)
+            cloud.colour[i * 3 + c] += (kHighlight[c] - cloud.colour[i * 3 + c]) * kTint * cloud.region[i];
+}
+
 } // namespace fugue::splats

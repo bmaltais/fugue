@@ -91,12 +91,16 @@ class TestSelectSplatRegion : public QObject {
     // A grey mask `side` pixels square saved as `name`: white where `white(x)` says so, for the column x.
     template <typename White>
     Value maskFile(const QString &name, int side, White white) {
+        return maskFile(name, side, side, white);
+    }
+    template <typename White>
+    Value maskFile(const QString &name, int width, int height, White white) {
         const QString path = m_dir.filePath(name);
-        std::vector<unsigned char> pixels(std::size_t(side) * side);
-        for (int y = 0; y < side; ++y)
-            for (int x = 0; x < side; ++x)
-                pixels[std::size_t(y) * side + x] = white(x) ? 255 : 0;
-        vips::VImage::new_from_memory(pixels.data(), pixels.size(), side, side, 1, VIPS_FORMAT_UCHAR)
+        std::vector<unsigned char> pixels(std::size_t(width) * height);
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x)
+                pixels[std::size_t(y) * width + x] = white(x) ? 255 : 0;
+        vips::VImage::new_from_memory(pixels.data(), pixels.size(), width, height, 1, VIPS_FORMAT_UCHAR)
             .copy(vips::VImage::option()->set("interpretation", VIPS_INTERPRETATION_B_W))
             .write_to_file(QFile::encodeName(path).constData());
         return Value(MediaHandle::probe(MediaType::Image, path, m_hashes).value());
@@ -107,7 +111,7 @@ class TestSelectSplatRegion : public QObject {
     }
     Result<Values> select(const Value &splat, Values more = {}) {
         more.insert("splat", splat);
-        if (!more.contains("mask"))
+        if (!more.contains("mask") && !more.contains("painted"))
             more.insert("mask", mask());
         return m_kernels.node("fugue/select-splat-region")->run(context(more));
     }
@@ -225,14 +229,46 @@ private slots:
         QVERIFY(!other.ok());
         QCOMPARE(other.errors().first().input, QStringLiteral("region"));
         QVERIFY(other.errors().first().message.endsWith('.'));
-        const Result<Values> noMask = m_kernels.node("fugue/select-splat-region")->run(context({{"splat", input}}));
-        QVERIFY(!noMask.ok());
-        QCOMPARE(noMask.errors().first().input, QStringLiteral("mask"));
         QJsonObject noPose = input.json().toObject();
         noPose.remove("meta");
         const Result<Values> bare = select(Value(noPose));
         QVERIFY(!bare.ok());
         QCOMPARE(bare.errors().first().input, QStringLiteral("splat"));
+    }
+
+    // #1110: the mask painted on the node's own face (`painted`, a file) is the mask when none is wired, and gives the weights the same
+    // mask wired in would; a wired one wins; none at all selects nothing, and a mask of another shape is refused on `painted`.
+    void aPaintedMaskGivesTheWeightsTheSameMaskWiredInDoes() {
+        const Value input = splat("painted.ply");
+        const Value wired = mask();
+        const Values viaPainted{{"painted", Value(wired.media().path())}, {"feather", Value(0.0)}};
+        QCOMPARE(weights(input, viaPainted), weights(input, {{"mask", wired}, {"feather", Value(0.0)}}));
+        const Value everything = maskFile("all.png", kSide, [](int) { return true; });
+        Values both = viaPainted;
+        both.insert("mask", everything);
+        QCOMPARE(weights(input, both), weights(input, {{"mask", everything}, {"feather", Value(0.0)}})); // the wired one wins
+    }
+
+    void noMaskAtAllRunsAndSelectsNothing() {
+        const Result<Values> made = m_kernels.node("fugue/select-splat-region")->run(context({{"splat", splat("empty.ply")}}));
+        QVERIFY2(made.ok(), qPrintable(made.ok() ? QString() : made.errors().first().message));
+        const std::vector<float> w = read(made.value().value("region")).region;
+        QCOMPARE(w.size(), std::size_t(Count));
+        QCOMPARE(*std::max_element(w.begin(), w.end()), 0.0f);
+    }
+
+    void aPaintedMaskOfAnotherShapeOrThatIsNotThereIsASentenceOnPainted() {
+        const Value input = splat("shape.ply");
+        const Value wide = maskFile("wide.png", kSide * 2, kSide, [](int) { return true; });
+        const Result<Values> other = select(input, {{"painted", Value(wide.media().path())}});
+        QVERIFY(!other.ok());
+        QCOMPARE(other.errors().first().input, QStringLiteral("painted"));
+        QVERIFY(other.errors().first().message.endsWith('.'));
+        const Result<Values> gone = select(input, {{"painted", Value(m_dir.filePath("gone.png"))}});
+        QVERIFY(!gone.ok());
+        QCOMPARE(gone.errors().first().input, QStringLiteral("painted"));
+        NodeContext c = context({{"splat", input}, {"painted", Value(m_dir.filePath("gone.png"))}});
+        QCOMPARE(m_kernels.node("fugue/select-splat-region")->check(c).size(), 1);
     }
 
     // #1109: a linked camera (Render Splat's `camera` output) is the view the mask was painted on, over the node's own numbers.

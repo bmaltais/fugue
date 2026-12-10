@@ -19,9 +19,13 @@ Result<Pixels> loadImageMask(const NodeContext &context, const MediaHandle &pict
 // Paint Mask's output: the painted mask at the size of `picture`, all 0 for none.
 Result<Pixels> paintedMask(const NodeContext &context, const MediaHandle &picture, Errors &warnings);
 
-// The `file_not_found` of the `mask` input when it names a painted mask that is not there (what the two nodes' run
-// reports, and their check before a run); nothing for no mask or an input not known yet. Reads no file.
-std::optional<Error> missingPaintedMask(const NodeContext &context);
+// The `file_not_found` of the `input` (the `mask` of Load Image and Paint Mask, Select Splat Region's `painted`) when it names a painted
+// mask that is not there (what a run reports, and the check before it); nothing for no mask or an input not known yet. Reads no file.
+std::optional<Error> missingPaintedMask(const NodeContext &context, const QString &input = QStringLiteral("mask"));
+
+// The painted mask the text input `input` names, as one channel at the size it was painted at; an empty buffer (no width) when it names none.
+// Checked against the file roots, as every read of an input file.
+Result<Pixels> readPaintedMask(const NodeContext &context, const QString &input = QStringLiteral("mask"));
 
 // Registers fugue/paint-mask.
 void addMaskInputKernels(Kernels &kernels);
