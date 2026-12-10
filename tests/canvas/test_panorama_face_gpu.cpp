@@ -1,5 +1,6 @@
-// 360 View's face in the real window, drawn on a GPU (#1132, spec 14.2): the look through the selected view's camera, after a drag, after a
-// zoom, and after Add view with two chips; and the saved pictures of those two views against the face's own pixels.
+// 360 View's face in the real window, drawn on a GPU (#1132, #1135, spec 14.2): the look through the selected view's camera, after a drag, after a
+// zoom, and after a click on the map adds a view; the saved pictures of those views against the face's own pixels; and the map with its
+// numbered outlines at the node's default size, with one view and with four (one across the 0/360 edge, one over a pole).
 //
 // Needs a GPU (the software scene graph draws no shader), so it is skipped unless FUGUE_GPU_SHOT names a folder for its pictures; run it in
 // a hidden session, never on the desktop:
@@ -103,7 +104,8 @@ QImage imageOf(const Pixels &p) {
     return image;
 }
 
-QByteArray graphOf(const QString &file) {
+// `size` is the card's width; 0 leaves the node at its default size.
+QByteArray graphOf(const QString &file, int size = 440) {
     return QStringLiteral(R"({
   "fugue": 1,
   "graph": {"nodes": {
@@ -111,8 +113,8 @@ QByteArray graphOf(const QString &file) {
     "look": {"type": "fugue/panorama-view", "version": "1.0.0", "inputs": {"picture": {"from": "load.image"}}},
     "save": {"type": "fugue/save-image", "version": "1.0.0", "inputs": {"image": {"from": "look.views"}}}
   }},
-  "layout": {"nodes": {"load": {"pos": [0, 0]}, "look": {"pos": [300, 0], "size": [560, 0]}, "save": {"pos": [900, 0]}}, "view": {"center": [500, 250], "zoom": 1}}
-})").arg(file).toUtf8();
+  "layout": {"nodes": {"load": {"pos": [0, 0]}, "look": {"pos": [300, 0]%2}, "save": {"pos": [900, 0]}}, "view": {"center": [500, 330], "zoom": 1}}
+})").arg(file, size > 0 ? QStringLiteral(", \"size\": [%1, 0]").arg(size) : QString()).toUtf8();
 }
 
 // The mean difference per channel, 0..255, between two pictures of one size, leaving out `border` pixels all round and, when `columns`
@@ -135,6 +137,84 @@ class TestPanoramaFaceGpu : public QObject {
     Q_OBJECT
 
 private slots:
+    // The map at the node's default size: the outlines are the frames' edges as the kernel projects them (curved, cut at the 0/360 edge,
+    // round a pole), numbered, the picked one marked, and the live view under it. The outlines' pixels are checked against the kernel's
+    // own projection of the frame (a point of each outline is where the kernel puts that edge), by eye on the pictures and by test here.
+    void theMapAtTheDefaultNodeSize() {
+        const QString shots = qEnvironmentVariable("FUGUE_GPU_SHOT");
+        if (shots.isEmpty())
+            QSKIP("needs a GPU: set FUGUE_GPU_SHOT to a folder (bin/gpu-shot)");
+        QDir().mkpath(shots);
+        QTemporaryDir files;
+        const QImage pano = madeUpPanorama(4096);
+        const QString file = files.filePath("panorama.png");
+        QVERIFY(pano.save(file, "PNG"));
+        RunApp r(graphOf(file, 0), Look{"catppuccin", 8});
+        QVERIFY(r.app.open());
+        r.app.window->resize(1100, 760);
+        QTest::qWait(50);
+        QMetaObject::invokeMethod(r.app.canvas, "applyView");
+        if (r.app.window->rendererInterface()->graphicsApi() == QSGRendererInterface::Software)
+            QSKIP("the software scene graph draws no shader");
+        r.app.model.select({"look"});
+        QQuickItem *card = r.byName("node-look");
+        QVERIFY(card);
+        QQuickItem *shade = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((shade = r.byName("panoramaLook")) && shade->isVisible(), 20000);
+        QQuickItem *map = r.byName("panoramaMap");
+        QVERIFY(map);
+        const auto shot = [&](const QString &name) {
+            QTest::mouseMove(r.app.window, QPoint(2, r.app.window->height() - 2));
+            QTest::qWait(300);
+            const QImage whole = test_support::grab(r.app.window);
+            QVERIFY(!whole.isNull());
+            const QRect area = QRectF(card->mapToScene(QPointF(0, 0)), QSizeF(card->width(), card->height())).adjusted(-24, -24, 24, 24).toRect()
+                                   .intersected(whole.rect());
+            QVERIFY(whole.copy(area).save(shots + "/" + name + ".png"));
+        };
+        qInfo("default node: card %.0f x %.0f, map %.0f x %.0f", card->width(), card->height(), map->width(), map->height());
+        shot("map-1-one-view");
+
+        // Four views: one across the 0/360 edge, one holding the north pole, two overlapping near the middle.
+        QVERIFY(r.app.model.addPanoramaView("look", 150, 5));
+        QVERIFY(r.app.model.setPanoramaCamera("look", {{"yaw", 180}, {"pitch", 5}, {"focal", 20}}));
+        QVERIFY(r.app.model.addPanoramaView("look", 20, 80));
+        QVERIFY(r.app.model.addPanoramaView("look", 30, -5));
+        QCOMPARE(r.app.model.panoramaViews("look").value("selected").toInt(), 3); // the last one added is the picked one
+        shot("map-2-four-views");
+        QCOMPARE(r.app.model.panoramaViews("look").value("views").toList().size(), 4);
+
+        // The outline's pixels sit on the kernel's projection of the frame: sample the picked view's outline in the picture and find, for a few
+        // points of the polyline, the stroke's bright pixels on the map at that point.
+        const QImage whole = test_support::grab(r.app.window);
+        const QPointF origin = map->mapToScene(QPointF(0, 0));
+        const QVariantMap picked = r.app.model.panoramaViews("look").value("views").toList().at(3).toMap();
+        const fugue::panorama::View view{{picked.value("yaw").toDouble(), picked.value("pitch").toDouble(), picked.value("roll").toDouble(),
+                                          picked.value("focal").toDouble()}, picked.value("aspect").toString()};
+        const auto lines = fugue::panorama::footprint(view);
+        QVERIFY(!lines.isEmpty());
+        int checked = 0, found = 0;
+        for (const QPointF &p : lines.first()) {
+            const QPoint at = (origin + QPointF(p.x() * map->width(), p.y() * map->height())).toPoint();
+            if (!whole.rect().contains(at))
+                continue;
+            ++checked;
+            // The picked outline is drawn in the mark colour (green) over a dark edge: some pixel within 2 px of the point is greener than the panorama's own.
+            bool seen = false;
+            for (int dy = -2; dy <= 2; ++dy)
+                for (int dx = -2; dx <= 2; ++dx) {
+                    const QColor c = whole.pixelColor(at + QPoint(dx, dy));
+                    seen = seen || (c.green() > c.red() + 40 && c.green() > c.blue() + 25);
+                }
+            found += seen;
+        }
+        qInfo("outline of view 4: %d of %d points have the mark colour within 2 px", found, checked);
+        QVERIFY(checked > 50);
+        QVERIFY2(found > checked * 8 / 10, qPrintable(QString("%1 of %2").arg(found).arg(checked)));
+        QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
+        qInfo("%s", qPrintable(shots));
+    }
+
     void theFaceLooksAroundAndItsViewsAreTheSavedPictures() {
         const QString shots = qEnvironmentVariable("FUGUE_GPU_SHOT");
         if (shots.isEmpty())
@@ -227,10 +307,10 @@ private slots:
         shot("3-after-zoom");
         compare(0, "view1-after-zoom");
 
-        // Add view: the camera is kept as view 2, then it is turned and made a portrait; two chips.
-        QQuickItem *add = r.byName("panoramaAdd");
-        QVERIFY(add);
-        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, r.centre(add));
+        // A click on an empty spot of the map adds view 2 there, with view 1's lens; then it is turned and made a portrait.
+        QQuickItem *map = r.byName("panoramaMap");
+        QVERIFY(map);
+        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, r.scene(map, 0.2 * map->width(), 0.8 * map->height()));
         QTRY_COMPARE(r.app.model.panoramaViews("look").value("views").toList().size(), 2);
         QVERIFY(r.app.model.setPanoramaAspect("look", "9:16"));
         r.app.drag(Qt::LeftButton, middle, middle + QPoint(-260, -30));
@@ -238,9 +318,12 @@ private slots:
                          - r.app.model.panoramaViews("look").value("views").toList().at(0).toMap().value("yaw").toDouble()) > 20);
         QTest::qWait(300);
         shot("4-two-views");
+        QVERIFY(r.byName("panoramaOutline1"));
         compare(1, "view2");
-        // View 1 again, with its chip.
-        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, r.centre(r.byName("panoramaChip0")));
+        // View 1 again, by a click on its number on the map.
+        QQuickItem *number = r.byName("panoramaNumber0");
+        QVERIFY(number);
+        QTest::mouseClick(r.app.window, Qt::LeftButton, {}, r.centre(number));
         QTRY_COMPARE(r.app.model.panoramaViews("look").value("selected").toInt(), 0);
         QTest::qWait(300);
         shot("5-view-one-again");

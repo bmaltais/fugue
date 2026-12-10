@@ -30,9 +30,9 @@ PanoramaView {
         function onEdited() { root.values = root.canvasModel.panoramaViews(root.nodeId) }
         function onPreviewSizeChanged(node) { if (node === root.nodeId) root.pixels = root.canvasModel.previewSize(root.nodeId) }
     }
-    onLooked: camera => canvasModel.setPanoramaCamera(nodeId, camera)
+    onLooked: (camera, index) => canvasModel.setPanoramaCamera(nodeId, camera, index)
     onShaped: aspect => canvasModel.setPanoramaAspect(nodeId, aspect)
-    onAdded: canvasModel.addPanoramaView(nodeId)
+    onAdded: (yaw, pitch) => canvasModel.addPanoramaView(nodeId, yaw, pitch)
     onPicked: index => canvasModel.selectPanoramaView(nodeId, index)
     onRemoved: index => canvasModel.removePanoramaView(nodeId, index)
 }

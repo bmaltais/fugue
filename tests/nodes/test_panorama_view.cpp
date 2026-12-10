@@ -528,6 +528,166 @@ private slots:
         QCOMPARE(m_kernels.node("fugue/panorama-view")->unkeyedInputs(c), QStringList{"selected"});
     }
 
+    // ---- The panorama map (#1135): where a view is on the picture ------------------------------------------------------------
+
+    // A frame of `view` made 1680 on its long side (a number every shape divides, so the frame has the ratio exactly: a saved picture rounds
+    // its short side to a pixel, a footprint does not) and where the independent maths of this file puts the picture's (u, v) in it, or none behind.
+    static std::optional<QPointF> inFrame(const panorama::View &view, double u, double v, int *width = nullptr, int *height = nullptr) {
+        const auto size = panorama::frameSize(view.aspect, 1680);
+        if (width)
+            *width = (*size)[0];
+        if (height)
+            *height = (*size)[1];
+        return expected(view.camera, (*size)[0], (*size)[1], Mark{"", (u - 0.5) * 360, 90 - v * 180, {}});
+    }
+    static QList<panorama::View> mapViews() {
+        return {{{0, 0, 0, 24}, "3:2"},     {{180, 0, 0, 24}, "3:2"}, {{-175, 20, 15, 18}, "16:9"}, {{40, -30, -20, 35}, "9:16"},
+                {{0, 90, 0, 24}, "3:2"},    {{70, 85, 0, 24}, "1:1"}, {{0, -90, 30, 14}, "4:3"},     {{10, 5, 0, 10}, "21:9"}};
+    }
+
+    // Every point of a footprint is on the edge of the frame the kernel cuts (its corners are the kernel's own corner rays): projected into
+    // the view by the maths of this file it lands on the frame's border, and the corners are where the kernel's pixel edges look.
+    void aFootprintIsTheEdgeOfTheFrameAsTheKernelProjectsIt() {
+        for (const panorama::View &view : mapViews()) {
+            const QString name = QString("yaw %1 pitch %2 roll %3 focal %4 %5").arg(view.camera.yaw).arg(view.camera.pitch).arg(view.camera.roll).arg(view.camera.focal).arg(view.aspect);
+            const auto lines = panorama::footprint(view);
+            QVERIFY2(!lines.isEmpty(), qPrintable(name));
+            for (const auto &line : lines)
+                for (const QPointF &p : line) {
+                    QVERIFY2(p.x() >= 0 && p.x() <= 1 && p.y() >= 0 && p.y() <= 1, qPrintable(name));
+                    int w = 0, h = 0;
+                    const auto at = inFrame(view, p.x(), p.y(), &w, &h);
+                    if (!at || p.y() == 0 || p.y() == 1) // the line closed along a pole's edge of the picture is not the frame's own
+                        continue;
+                    const double off = std::min({std::fabs(at->x()), std::fabs(at->x() - w), std::fabs(at->y()), std::fabs(at->y() - h)});
+                    const bool inside = at->x() >= -1.5 && at->x() <= w + 1.5 && at->y() >= -1.5 && at->y() <= h + 1.5;
+                    // A point where the line is cut at the picture's edge is worked out between two samples of the frame's edge: a pixel off at most.
+                    const double allowed = p.x() == 0 || p.x() == 1 ? 1.0 : 1e-3;
+                    if (inside)
+                        QVERIFY2(off < allowed, qPrintable(QString("%1: (%2, %3) is %4 px off the edge").arg(name).arg(p.x()).arg(p.y()).arg(off)));
+                }
+            // The corners are the kernel's: the ray of the pixel edge (0, 0) of a w x h frame, in the frame's own left, top corner.
+            const auto size = panorama::frameSize(view.aspect, 1680);
+            const auto ray = panorama::rayOf(view.camera.focal, (*size)[0], (*size)[1], -0.5, -0.5);
+            const auto ll = panorama::longitudeLatitude(panorama::direction(panorama::rotation(view.camera), ray[0], ray[1]));
+            const QPointF corner = panorama::spot(view, -1, 1);
+            QVERIFY2(std::fabs(corner.y() - (0.5 - ll[1] / kPi)) < 1e-9, qPrintable(name));
+            const double du = std::fabs(corner.x() - (ll[0] / (2 * kPi) + 0.5));
+            QVERIFY2(du < 1e-9 || std::fabs(du - 1) < 1e-9 || corner.y() < 1e-9, qPrintable(name)); // at a pole the longitude is no number
+        }
+    }
+
+    // A frame inside the picture is one closed line; one over the 0/360 edge is cut there, each cut ends on one edge and goes on at the other
+    // at the same height; one holding a pole is one line from edge to edge closed along the picture's top or bottom.
+    void aFootprintIsCutAtTheEdgeAndClosedAtAPole() {
+        const auto lines = panorama::footprint({{0, 0, 0, 24}, "3:2"});
+        QCOMPARE(lines.size(), 1);
+        QCOMPARE(lines.first().first(), lines.first().last());
+        QCOMPARE(lines.first().size(), 4 * 32 + 1);
+
+        const auto cut = panorama::footprint({{180, 0, 0, 24}, "3:2"});
+        QCOMPARE(cut.size(), 2);
+        QList<double> left, right;
+        for (const auto &line : cut) {
+            QVERIFY(line.first().x() == 0 || line.first().x() == 1);
+            QVERIFY(line.last().x() == 0 || line.last().x() == 1);
+            for (const QPointF &p : {line.first(), line.last()})
+                (p.x() == 0 ? left : right).append(p.y());
+        }
+        std::sort(left.begin(), left.end());
+        std::sort(right.begin(), right.end());
+        QCOMPARE(left.size(), 2);
+        QCOMPARE(right.size(), 2);
+        QVERIFY(std::fabs(left[0] - right[0]) < 1e-12 && std::fabs(left[1] - right[1]) < 1e-12);
+        QVERIFY(cut.at(0).first() != cut.at(0).last() && cut.at(1).first() != cut.at(1).last()); // open lines
+        // A roll and a wide lens on the edge cut it as well.
+        QVERIFY(panorama::footprint({{-175, 20, 15, 10}, "16:9"}).size() >= 2);
+
+        for (const double pitch : {90.0, -90.0, 80.0}) {
+            const auto round = panorama::footprint({{25, pitch, 0, 24}, "3:2"});
+            QCOMPARE(round.size(), 1);
+            const auto &line = round.first();
+            QCOMPARE(line.first(), line.last());
+            const double edgeRow = pitch > 0 ? 0.0 : 1.0;
+            QVERIFY(std::any_of(line.begin(), line.end(), [&](const QPointF &p) { return p.y() == edgeRow; }));
+            double least = 1, most = 0;
+            for (const QPointF &p : line) {
+                least = std::min(least, p.x());
+                most = std::max(most, p.x());
+            }
+            QVERIFY2(least == 0 && most == 1, "the line runs from one edge to the other");
+        }
+    }
+
+    // A click is found by projecting its direction into each view: exactly the frame's inside, over the edge and at the poles too.
+    void aDirectionIsInAViewWhereTheKernelsMathsPutsItInTheFrame() {
+        for (const panorama::View &view : mapViews()) {
+            int checked = 0;
+            for (int i = 0; i < 144; ++i)
+                for (int j = 0; j < 72; ++j) {
+                    const double u = (i + 0.37) / 144, v = (j + 0.61) / 72;
+                    int w = 0, h = 0;
+                    const auto at = inFrame(view, u, v, &w, &h);
+                    const bool want = at && at->x() > 0 && at->x() < w && at->y() > 0 && at->y() < h;
+                    if (at && std::min({std::fabs(at->x()), std::fabs(at->x() - w), std::fabs(at->y()), std::fabs(at->y() - h)}) < 0.05)
+                        continue; // on the edge itself
+                    QVERIFY2(panorama::contains(view, panorama::directionOf(u, v)) == want,
+                             qPrintable(QString("yaw %1 pitch %2: (%3, %4)").arg(view.camera.yaw).arg(view.camera.pitch).arg(u).arg(v)));
+                    checked += want;
+                }
+            QVERIFY(checked > 0);
+        }
+    }
+
+    // The kernel's own picture agrees: a mark the view sees is inside it, and a mark far outside the frame is not.
+    void theMarksTheKernelDrawsAreTheOnesTheFrameHolds() {
+        for (const panorama::View &view : mapViews()) {
+            const auto size = panorama::frameSize(view.aspect, 300);
+            const Pixels seen = nodes::panoramaView(m_sphere, view.camera, (*size)[0], (*size)[1]);
+            for (const Mark &m : kMarks) {
+                const auto at = expected(view.camera, (*size)[0], (*size)[1], m);
+                const auto dir = worldOf(m.lon, m.lat);
+                const bool inside = panorama::contains(view, dir);
+                if (at && at->x() > 12 && at->x() < (*size)[0] - 12 && at->y() > 12 && at->y() < (*size)[1] - 12) {
+                    QVERIFY2(inside, m.name);
+                    QVERIFY2(centreOf(seen, m.colour, 5).has_value(), m.name);
+                } else if (!at || at->x() < -12 || at->x() > (*size)[0] + 12 || at->y() < -12 || at->y() > (*size)[1] + 12) {
+                    QVERIFY2(!inside, m.name);
+                }
+            }
+        }
+    }
+
+    // Of the views holding a click the smallest wins, the picked one among equals, else the later; none is -1.
+    void theViewUnderAClickIsTheSmallestOne() {
+        const panorama::View wide{{0, 0, 0, 12}, "3:2"}, tight{{0, 0, 0, 60}, "3:2"}, aside{{120, 0, 0, 24}, "3:2"};
+        const QList<panorama::View> views{wide, tight, aside};
+        QCOMPARE(panorama::viewAt(views, 0, 0.5, 0.5), 1);
+        QCOMPARE(panorama::viewAt(views, 1, 0.5, 0.5), 1);
+        QCOMPARE(panorama::viewAt(views, 0, 0.5 + 120 / 360.0, 0.5), 2);
+        QCOMPARE(panorama::viewAt(views, 0, 0.5, 0.05), -1);
+        QCOMPARE(panorama::viewAt({}, 0, 0.5, 0.5), -1);
+        // Equal views: the picked one, else the later.
+        const QList<panorama::View> twins{wide, wide, wide};
+        QCOMPARE(panorama::viewAt(twins, 0, 0.5, 0.5), 0);
+        QCOMPARE(panorama::viewAt(twins, 1, 0.5, 0.5), 1);
+        QCOMPARE(panorama::viewAt(twins, -1, 0.5, 0.5), 2);
+        // Across the edge from both sides, and a click near a pole in a view that holds the pole.
+        const QList<panorama::View> edge{{{180, 0, 0, 24}, "3:2"}};
+        QCOMPARE(panorama::viewAt(edge, 0, 0.02, 0.5), 0);
+        QCOMPARE(panorama::viewAt(edge, 0, 0.98, 0.5), 0);
+        QCOMPARE(panorama::viewAt(edge, 0, 0.5, 0.5), -1);
+        const QList<panorama::View> pole{{{0, 90, 0, 24}, "3:2"}};
+        for (const double u : {0.02, 0.3, 0.5, 0.77, 0.99})
+            QCOMPARE(panorama::viewAt(pole, 0, u, 0.01), 0);
+        QCOMPARE(panorama::viewAt(pole, 0, 0.5, 0.3), -1);
+        // A click gives the view's yaw and pitch that centre it there.
+        QCOMPARE(panorama::centreAt(0.5, 0.5), QPointF(0, 0));
+        QCOMPARE(panorama::centreAt(0.75, 0.25), QPointF(90, 45));
+        const QPointF middle = panorama::spot({{120, 30, 0, 24}, "3:2"}, 0, 0); // the middle of a view is its yaw and pitch
+        QVERIFY(std::fabs(middle.x() - (120 / 360.0 + 0.5)) < 1e-9 && std::fabs(middle.y() - (0.5 - 30 / 180.0)) < 1e-9);
+    }
+
     // The command line: a workflow with two views saves both.
     void theCommandLineSavesBothViews() {
         const QString out = m_dir.filePath("out");

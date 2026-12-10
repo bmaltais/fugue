@@ -1,7 +1,8 @@
 #pragma once
 
-// engine/panorama_view.h for QML (spec 14.2): the camera's axes for the live look, the field of view and the shape of a frame,
-// so the face and its shader use the kernel's own maths. No state, so any QML may call it (PanoramaView.qml).
+// engine/panorama_view.h for QML (spec 14.2): the camera's axes for the live look, the field of view and the shape of a frame, and the
+// views' places on the panorama map (#1135: outlines, hit tests), so the face and its shader use the kernel's own maths. No state, so any
+// QML may call it (PanoramaView.qml). A view is the map {yaw, pitch, roll, focal, aspect} the model's panoramaViews gives.
 
 #include <QObject>
 #include <QSizeF>
@@ -9,7 +10,13 @@
 #include <QVariantMap>
 #include <QtQmlIntegration/qqmlintegration.h>
 
+#include "engine/panorama_view.h"
+
 namespace fugue {
+
+// A view as the map {yaw, pitch, roll, focal, aspect} QML and the model hold, and back (a missing key is the view's default).
+QVariantMap panoramaViewMap(const panorama::View &view);
+panorama::View panoramaViewOf(const QVariantMap &map);
 
 class PanoramaGeometry : public QObject {
     Q_OBJECT
@@ -38,6 +45,15 @@ public:
     Q_INVOKABLE double fieldOfView(double focal) const;
     // "3:2" as across and down; (0, 0) for a text that is no aspect.
     Q_INVOKABLE QSizeF ratio(const QString &aspect) const;
+
+    // The map (#1135). The edge of a view's frame on the picture, as lines of points (u, v) in 0..1 (panorama::footprint).
+    Q_INVOKABLE QVariantList footprint(const QVariantMap &view) const;
+    // Where the view's frame point (fx, fy) (-1..1; 0, 0 is the middle) is on the picture, as (u, v).
+    Q_INVOKABLE QPointF spot(const QVariantMap &view, double fx, double fy) const;
+    // The index of the view under (u, v) of `views` (a list of views), -1 for none (panorama::viewAt).
+    Q_INVOKABLE int viewAt(const QVariantList &views, int selected, double u, double v) const;
+    // The yaw and pitch that centre a view on (u, v), as (yaw, pitch).
+    Q_INVOKABLE QPointF centreAt(double u, double v) const;
 };
 
 } // namespace fugue

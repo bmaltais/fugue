@@ -1,6 +1,7 @@
 // 360 View's face, the model side (spec 14.2): the node's `views` and `selected` as the canvas reads and writes them.
 
 #include "canvas/canvas_model.h"
+#include "canvas/panorama_qml.h"
 #include "canvas/widget_edit.h"
 #include "engine/panorama_view.h"
 
@@ -16,10 +17,6 @@ const QString kSelected = QStringLiteral("selected");
 
 double roundedTo(double value, double step) { return std::round(value / step) * step; }
 
-QVariantMap viewMap(const panorama::View &view) {
-    return {{"yaw", view.camera.yaw}, {"pitch", view.camera.pitch}, {"roll", view.camera.roll}, {"focal", view.camera.focal}, {"aspect", view.aspect}};
-}
-
 // A camera number as the node stores it: yaw and roll within a turn, pitch and focal within their ranges, a hundredth of a degree
 // (a tenth of a millimetre) so the file stays readable.
 double yawIn(double degrees) {
@@ -32,13 +29,8 @@ QList<panorama::View> editableViews(const QVariantMap &now) {
     if (!now.value("editable").toBool())
         return {};
     QList<panorama::View> views;
-    for (const QVariant &entry : now.value("views").toList()) {
-        const QVariantMap m = entry.toMap();
-        panorama::View view;
-        view.camera = {m.value("yaw").toDouble(), m.value("pitch").toDouble(), m.value("roll").toDouble(), m.value("focal").toDouble()};
-        view.aspect = m.value("aspect").toString();
-        views.append(view);
-    }
+    for (const QVariant &entry : now.value("views").toList())
+        views.append(panoramaViewOf(entry.toMap()));
     return views;
 }
 
@@ -65,7 +57,7 @@ QVariantMap CanvasModel::panoramaViews(const QString &node) const {
         chosen = widgets()->spec(node, kSelected).value("default");
     QVariantList list;
     for (const panorama::View &view : views)
-        list.append(viewMap(view));
+        list.append(panoramaViewMap(view));
     return {{"views", list},
             {"selected", std::clamp(chosen.toInt(), 0, int(views.size()) - 1)},
             {"editable", !linked},
@@ -88,12 +80,13 @@ bool CanvasModel::writePanorama(const QString &node, const QList<panorama::View>
     return true;
 }
 
-bool CanvasModel::setPanoramaCamera(const QString &node, const QVariantMap &camera) {
+bool CanvasModel::setPanoramaCamera(const QString &node, const QVariantMap &camera, int index) {
     const QVariantMap now = panoramaViews(node);
     QList<panorama::View> views = editableViews(now);
-    if (views.isEmpty())
+    const int target = index < 0 ? now.value("selected").toInt() : index;
+    if (views.isEmpty() || target >= views.size())
         return false;
-    panorama::Camera &held = views[now.value("selected").toInt()].camera;
+    panorama::Camera &held = views[target].camera;
     const auto number = [&camera](const char *name, double fallback) {
         const double value = camera.contains(QLatin1String(name)) ? camera.value(QLatin1String(name)).toDouble() : fallback;
         return std::isfinite(value) ? value : fallback;
@@ -102,7 +95,7 @@ bool CanvasModel::setPanoramaCamera(const QString &node, const QVariantMap &came
     held.pitch = roundedTo(std::clamp(number("pitch", held.pitch), -90.0, 90.0), 0.01);
     held.roll = yawIn(number("roll", held.roll));
     held.focal = roundedTo(std::clamp(number("focal", held.focal), panorama::kMinFocal, panorama::kMaxFocal), 0.1);
-    return writePanorama(node, views, now.value("selected").toInt(), tr("Look around"));
+    return writePanorama(node, views, target, tr("Look around")); // a view worked on is the view shown
 }
 
 bool CanvasModel::setPanoramaAspect(const QString &node, const QString &aspect) {
@@ -114,12 +107,17 @@ bool CanvasModel::setPanoramaAspect(const QString &node, const QString &aspect) 
     return writePanorama(node, views, now.value("selected").toInt(), tr("Change view shape"));
 }
 
-bool CanvasModel::addPanoramaView(const QString &node) {
+bool CanvasModel::addPanoramaView(const QString &node, double yaw, double pitch) {
     const QVariantMap now = panoramaViews(node);
     QList<panorama::View> views = editableViews(now);
-    if (views.isEmpty() || views.size() >= panorama::kMaxViews)
+    if (views.isEmpty() || views.size() >= panorama::kMaxViews || !std::isfinite(yaw) || !std::isfinite(pitch))
         return false;
-    views.append(views.at(now.value("selected").toInt()));
+    // The new view is centred there, with the shape and lens of the selected one (its roll is not carried: a turned camera is no default).
+    panorama::View added = views.at(now.value("selected").toInt());
+    added.camera.yaw = yawIn(yaw);
+    added.camera.pitch = roundedTo(std::clamp(pitch, -90.0, 90.0), 0.01);
+    added.camera.roll = 0;
+    views.append(added);
     return writePanorama(node, views, int(views.size()) - 1, tr("Add view"));
 }
 

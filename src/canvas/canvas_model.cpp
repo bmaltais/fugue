@@ -13,6 +13,7 @@
 #include "engine/input_use.h"
 #include "engine/model_name.h"
 #include "engine/node_type.h"
+#include "engine/panorama_view.h"
 #include "engine/registry.h"
 #include "nodes/picture_sizes.h"
 #include "search/node_search.h"
@@ -896,12 +897,14 @@ void CanvasModel::layOut(NodeRow &row, const RunInfo *assumed) const {
             top += m_rowHeight;
         if (hasThumbnail) {
             // 1.5u in from the sides, 1u under the rows, its height from its aspect (0.5 to 1, so a tall picture
-            // never grows the node over its neighbours, #163; a sound's, 0.2 to 1).
+            // never grows the node over its neighbours, #163; a sound's, 0.2 to 1; 360 View's face, a map over a live view, is taller: 1.25,
+            // so its live view is as large as the width gives).
             const qreal inset = m_thumbInset;
             const qreal width = row.width - 2 * inset;
             // A sound's player is a bar (its aspect is below the least a picture has).
             const qreal least = run->media.value(QStringLiteral("type")) == QLatin1String("audio") ? 0.2 : 0.5;
-            const qreal height = qRound(width * std::clamp(run->thumbnailAspect, least, 1.0));
+            const qreal most = node.type == QLatin1String("fugue/panorama-view") ? fugue::panorama::kFaceAspect : 1.0;
+            const qreal height = qRound(width * std::clamp(run->thumbnailAspect, least, most));
             // Video Frame's face (VideoFrameView.qml) has its frame controls under the picture: two bars and a gap.
             const qreal controls = run->frameVideo.isEmpty() ? 0 : qRound(kFrameControlsUnits * unit());
             row.thumbnail = QRectF(inset, top + m_padTop, width, height + controls + extra);
