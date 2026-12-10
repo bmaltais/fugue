@@ -356,6 +356,72 @@ private slots:
         c.inputs.insert("views", Value(QString("nope")));
         QVERIFY(m_kernels.node("fugue/panorama-view")->outputSizes(c).isEmpty());
     }
+    // Match the panorama: a view's middle has the panorama's own pixels a radian, so its long side is (36 / focal) * width / (2 pi), to a
+    // multiple of 8 and within 64 to 4096. Nothing is invented: later nodes upscale it.
+    void matchedSideKeepsThePanoramasOwnDetailAtTheMiddle() {
+        QCOMPARE(panorama::matchedSide(24, 2048), 488); // 1.5 * 2048 / 2 pi = 488.9
+        QCOMPARE(panorama::matchedSide(24, 4096), 976); // 977.8
+        QCOMPARE(panorama::matchedSide(50, 2048), 232); // 0.72 * 2048 / 2 pi = 234.7
+        QCOMPARE(panorama::matchedSide(50, 4096), 472); // 469.4
+        QCOMPARE(panorama::matchedSide(200, 512), 64); // 4.4 px: held up to the node's smallest side
+        QCOMPARE(panorama::matchedSide(10, 8192), 4096); // 4693: held down to its largest
+        // The middle's pixels a radian are the panorama's, to the rounding of 8 pixels.
+        for (const double focal : {14.0, 24.0, 35.0, 85.0})
+            QVERIFY2(std::fabs(panorama::matchedSide(focal, 4096) - 36 / focal * 4096 / (2 * panorama::kPi)) <= 4, qPrintable(QString::number(focal)));
+    }
+    void matchModeSizesEachViewFromItsOwnLensAndShape() {
+        const QList<panorama::View> views{{{0, 0, 0, 24}, "3:2"}, {{0, 0, 0, 50}, "2:3"}, {{0, 0, 0, 24}, "1:1"}};
+        NodeContext c = context(inputs(views, 1024));
+        c.inputs.insert("size_mode", Value(QString("Match the panorama")));
+        c.inputSizes.insert("picture", QSize(2048, 1024));
+        // The first view's size stands for the list's: 488 on the long side of a 3:2 frame.
+        QCOMPARE(m_kernels.node("fugue/panorama-view")->outputSizes(c).value("views"), QSize(488, 325));
+        c.inputSizes.insert("picture", QSize(4096, 2048));
+        QCOMPARE(m_kernels.node("fugue/panorama-view")->outputSizes(c).value("views"), QSize(976, 651));
+        // A portrait frame's long side is its height; the lens' 36 mm is on that side.
+        c.inputs.insert("views", Value(panorama::viewsToText({views.at(1)})));
+        QCOMPARE(m_kernels.node("fugue/panorama-view")->outputSizes(c).value("views"), QSize(315, 472));
+        // No picture size known yet: no prediction.
+        c.inputSizes.remove("picture");
+        QVERIFY(m_kernels.node("fugue/panorama-view")->outputSizes(c).isEmpty());
+        // A run makes each view at its own size, whatever `size` says (out of range even).
+        const Pixels wide(512, 256, 3, 0.4f);
+        NodeContext r = context(inputs(views, 20, &wide));
+        r.inputs.insert("size_mode", Value(QString("Match the panorama")));
+        const Result<Values> made = m_kernels.node("fugue/panorama-view")->run(r);
+        QVERIFY2(made.ok(), made.ok() ? "" : qPrintable(made.errors().first().message));
+        const QList<Value> items = made.value().value("views").items();
+        QCOMPARE(items.size(), 3);
+        QCOMPARE(QSize(items.at(0).media().width(), items.at(0).media().height()), QSize(120, 80)); // 122.2 -> 120
+        QCOMPARE(QSize(items.at(1).media().width(), items.at(1).media().height()), QSize(43, 64)); // 0.72 * 512 / 2 pi = 58.7: held up to 64
+        QCOMPARE(QSize(items.at(2).media().width(), items.at(2).media().height()), QSize(120, 120));
+    }
+    void matchModeNeverWarnsOfSoftViewsAndFixedStillDoes() {
+        NodeContext c = context(inputs({{{0, 0, 0, 24}, "3:2"}}, 1024));
+        c.inputSizes.insert("picture", QSize(2048, 1024));
+        QCOMPARE(m_kernels.node("fugue/panorama-view")->check(c).size(), 1); // Fixed (the default): 1024 px is soft
+        c.inputs.insert("size_mode", Value(QString("Fixed")));
+        QCOMPARE(m_kernels.node("fugue/panorama-view")->check(c).size(), 1);
+        c.inputs.insert("size_mode", Value(QString("Match the panorama")));
+        QVERIFY(m_kernels.node("fugue/panorama-view")->check(c).isEmpty());
+        c.inputs.insert("size", Value(20.0)); // `size` is not used in this mode
+        QVERIFY(m_kernels.node("fugue/panorama-view")->check(c).isEmpty());
+        c.inputs.insert("size_mode", Value(QString("Fixed"))); // and is checked again in the other
+        QCOMPARE(m_kernels.node("fugue/panorama-view")->check(c).first().code, QString("value_out_of_range"));
+        c.inputs.insert("size_mode", Value(QString("Sideways")));
+        const Errors odd = m_kernels.node("fugue/panorama-view")->check(c);
+        QCOMPARE(odd.size(), 1);
+        QCOMPARE(odd.first().code, QString("value_not_accepted"));
+    }
+    void fixedModeIsUnchangedByTheNewInput() {
+        const QList<panorama::View> views{{{0, 0, 0, 24}, "16:9"}};
+        NodeContext c = context(inputs(views, 400));
+        c.inputSizes.insert("picture", QSize(4096, 2048));
+        const QSize wanted(400, 225);
+        QCOMPARE(m_kernels.node("fugue/panorama-view")->outputSizes(c).value("views"), wanted); // no size_mode at all: a document made before it
+        c.inputs.insert("size_mode", Value(QString("Fixed")));
+        QCOMPARE(m_kernels.node("fugue/panorama-view")->outputSizes(c).value("views"), wanted);
+    }
     void aPictureThatIsNotTwoToOneIsRefusedBeforeAndAtRun() {
         NodeContext c = context(inputs(QList<panorama::View>{panorama::View{}}, 128));
         c.inputSizes.insert("picture", QSize(1000, 800));
@@ -493,7 +559,16 @@ private slots:
         QCOMPARE(selected.value("max").toInt(), panorama::kMaxViews - 1);
         QCOMPARE(size.value("min").toInt(), panorama::kMinSide);
         QCOMPARE(size.value("max").toInt(), panorama::kMaxSide);
-        QCOMPARE(QJsonDocument::fromJson(manifest.value("inputs").toArray().at(2).toObject().value("default").toString().toUtf8()).array().size(), 1);
+        QJsonObject views, mode;
+        for (const QJsonValue &input : manifest.value("inputs").toArray()) {
+            if (input.toObject().value("name") == "views")
+                views = input.toObject();
+            if (input.toObject().value("name") == "size_mode")
+                mode = input.toObject();
+        }
+        QCOMPARE(QJsonDocument::fromJson(views.value("default").toString().toUtf8()).array().size(), 1);
+        QCOMPARE(mode.value("default").toString(), QString("Fixed"));
+        QCOMPARE(mode.value("choices").toArray().at(1).toString(), QString(panorama::kSizeMatch));
     }
 
     void viewsThatAreWrongSayWhat() {

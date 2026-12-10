@@ -43,6 +43,8 @@ public:
     Q_INVOKABLE QVariantMap axes(double yaw, double pitch, double roll) const;
     // The field of view in degrees along the frame's long side.
     Q_INVOKABLE double fieldOfView(double focal) const;
+    // The long side a view of this focal length is cut at in Match the panorama mode, for a panorama `width` pixels wide (panorama::matchedSide).
+    Q_INVOKABLE int matchedSide(double focal, int width) const;
     // "3:2" as across and down; (0, 0) for a text that is no aspect.
     Q_INVOKABLE QSizeF ratio(const QString &aspect) const;
 

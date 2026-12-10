@@ -24,6 +24,12 @@ const QStringList &aspectChoices() {
 
 double fieldOfView(double focal) { return 2 * std::atan(halfSensor() / focal) * 180.0 / kPi; }
 
+int matchedSide(double focal, int panoramaWidth) {
+    const double side = kSensorLongSide / focal * panoramaWidth / (2 * kPi);
+    const int stepped = int(std::lround(side / kSideMultiple)) * kSideMultiple;
+    return std::clamp(stepped, kMinSide, kMaxSide);
+}
+
 std::optional<std::array<int, 2>> parseAspect(const QString &aspect) {
     const QStringList sides = aspect.split(QLatin1Char(':'));
     if (sides.size() != 2)

@@ -20,7 +20,7 @@ import "widgets"
 //
 // Input:  source (the panorama's file), fallback (a smaller copy of it for a file Qt cannot read), pixels (the file's size), views
 //         ([{yaw, pitch, roll, focal, aspect}]), selected, editable, problem (what is wrong with the views, said instead of the picture),
-//         wheelModifiers (held to let the wheel in; Qt.KeyboardModifierMask: any), ownWheel (off on a canvas card, which gives it the wheel).
+//         sizeMatch and size (how the node sizes its views: the long side the face says), wheelModifiers (held to let the wheel in; Qt.KeyboardModifierMask: any), ownWheel (off on a canvas card, which gives it the wheel).
 // Output: looked({yaw, pitch, roll, focal}: the numbers the gesture changed, index: the view they belong to) at the end of a drag, a typed
 //         focal length, a key, and half a second after the last wheel step of a run; shaped(aspect), added(yaw, pitch), picked(index),
 //         removed(index), pressed, leave (Escape: the Graph's keys again).
@@ -37,6 +37,9 @@ Item {
     property string problem
     property int wheelModifiers: Qt.NoModifier
     property bool ownWheel: true
+    // How big the views come out: `size` pixels on the long side, or in match mode the panorama's own detail (0: not known yet).
+    property bool sizeMatch: false
+    property int size: 0
     // The card showing it (CanvasNode), none off the canvas: where another card lies over this one the pointer is not its own.
     property var card: null
     containmentMask: CardTopMask { item: root; card: root.card }
@@ -68,6 +71,8 @@ Item {
     readonly property size shape: PanoramaGeometry.ratio(chosen.aspect)
     readonly property real frameAspect: shape.height > 0 ? shape.width / shape.height : 1.5
     readonly property real fieldOfView: PanoramaGeometry.fieldOfView(camera.focal)
+    // The shown view's long side in pixels (the panorama's width is the picture's own, `pixels`), 0 when it is not known.
+    readonly property int outputSide: sizeMatch ? (pixels.width > 0 ? PanoramaGeometry.matchedSide(camera.focal, Math.round(pixels.width)) : 0) : size
     readonly property var axes: PanoramaGeometry.axes(camera.yaw, camera.pitch, camera.roll)
     readonly property real band: 9 * look.unit
     readonly property real margin: look.unit
@@ -86,6 +91,11 @@ Item {
     // belongs to the view no longer shown. Later, not inside the change: the write answers with a change of the views again.
     onViewsChanged: if (live !== null) Qt.callLater(flush)
     onSelectedChanged: stopGesture()
+    // At the limit a click on an empty spot (or Insert) adds nothing: say why, for a moment.
+    function limitHint() {
+        hint.visible = true
+        hintTimer.restart()
+    }
     function stopGesture() {
         wheelTimer.stop()
         live = null
@@ -318,6 +328,8 @@ Item {
                 } else if (root.views.length < PanoramaGeometry.maxViews) {
                     const at = PanoramaGeometry.centreAt(pressAt.x, pressAt.y)
                     root.added(at.x, at.y)
+                } else if (root.active) {
+                    root.limitHint()
                 }
                 grabbed = -1
                 moved = false
@@ -325,6 +337,35 @@ Item {
             onCanceled: { root.stopGesture(); grabbed = -1; moved = false }
             onExited: over = -1
             onWheel: wheel => wheel.accepted = root.ownWheel && root.wheelBy(wheel, mapPointer.mapToItem(null, wheel.x, wheel.y))
+        }
+
+        // The hint at the limit of views, over the map's bottom edge; it takes no pointer.
+        Rectangle {
+            id: hint
+            objectName: "panoramaHint"
+            property alias text: hintText.text
+            visible: false
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: root.look.unit
+            width: hintText.implicitWidth + 2 * root.look.unit
+            height: hintText.implicitHeight + root.look.unit
+            radius: root.look.smallCorner
+            color: root.look.canvas
+            opacity: 0.9
+            Text {
+                id: hintText
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: qsTr("At most %1 views").arg(PanoramaGeometry.maxViews)
+                color: root.look.text
+                font.pixelSize: root.look.captionSize
+            }
+            Timer {
+                id: hintTimer
+                interval: 2500
+                onTriggered: hint.visible = false
+            }
         }
     }
 
@@ -450,6 +491,8 @@ Item {
             const half = Math.atan(Math.tan(root.fieldOfView * Math.PI / 360) * Math.min(1, root.frameAspect))
             if (root.views.length < PanoramaGeometry.maxViews)
                 root.added(root.camera.yaw + 2 * half * 180 / Math.PI * 0.9, root.camera.pitch)
+            else
+                root.limitHint()
             event.accepted = true
             return
         }
@@ -549,6 +592,16 @@ Item {
             font.pixelSize: root.look.captionSize
             // Along the long side of the frame: the width of a landscape view, the height of a portrait one.
             text: root.frameAspect >= 1 ? qsTr("%1° wide").arg(Math.round(root.fieldOfView)) : qsTr("%1° high").arg(Math.round(root.fieldOfView))
+        }
+        Text {
+            objectName: "panoramaSize"
+            anchors.verticalCenter: parent.verticalCenter
+            visible: root.outputSide > 0
+            textFormat: Text.PlainText
+            color: root.look.label
+            font.pixelSize: root.look.captionSize
+            // The long side the node cuts this view at (Size, or the panorama's own detail in match mode).
+            text: qsTr("%1 px").arg(root.outputSide)
         }
         Text {
             objectName: "panoramaRoll"
