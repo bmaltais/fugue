@@ -5309,7 +5309,7 @@ Tabs inside one window. Each tab tracks its own unsaved state and its own undo s
 title (a quiet mark in the tab's color; the failed one in the error color) and in the tab's accessible name ("Portrait, running"):
 - *Running* (`loader-circle`, breathing slowly): a run of the tab waits or goes. The hover help adds the time left, from the run's estimate, and
   where it runs when that is not this computer ("Running, 40 s left (on RunPod)").
-- *Waiting* (`pause`, in the `attention` colour, #1129): the run ended at a Pause or Choose Images that still waits for you. It stays until you continue; viewing the tab does
+- *Waiting* (`pause`, in the `attention` colour and breathing while the tab is not shown, #1129): the run ended at a Pause or Choose Images that still waits for you. It stays until you continue; viewing the tab does
   not clear it, because the pick is still wanted.
 - *Done* (`check`) and *failed* (`triangle-alert`): how the last run ended, kept until the tab is shown or its next run starts; a run that ends
   in the shown tab leaves none, and a cancelled run leaves none. A click on a failed tab shows it and selects its first failed node.
