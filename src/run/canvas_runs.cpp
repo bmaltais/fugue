@@ -2266,6 +2266,14 @@ QString CanvasRuns::imageFile(const QString &row) const {
         path = view.imagePath;
     else if (view.text.isEmpty())
         path = expandHome(m_nodeInfo.value(node).imageFile);
+    return existingFile(path);
+}
+
+QString CanvasRuns::panoramaSource(const QString &row) const {
+    return existingFile(cropSource(m_shownTab, keyFor(row)).path);
+}
+
+QString CanvasRuns::existingFile(const QString &path) {
     return QDir::isAbsolutePath(path) && QFileInfo(path).isFile() ? path : QString();
 }
 
