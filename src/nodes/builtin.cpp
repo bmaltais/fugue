@@ -59,6 +59,7 @@ void addBuiltinKernels(Kernels &kernels) {
     addToneKernels(kernels);
     addRestoreKernels(kernels);
     addView3dKernels(kernels);
+    addPanoramaViewKernels(kernels);
     addObject3dKernels(kernels);
     addRenderSplatKernels(kernels);
     addStraightenSplatKernels(kernels);
