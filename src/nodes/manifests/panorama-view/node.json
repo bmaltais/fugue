@@ -18,7 +18,7 @@
      "default": "[{\"yaw\":0,\"pitch\":0,\"roll\":0,\"focal\":24,\"aspect\":\"3:2\"}]",
      "description": "The views, a JSON list of {yaw, pitch, roll, focal, aspect}: degrees, degrees, degrees, millimetres (35 mm equivalent, 10 to 200) and a ratio such as 3:2. Set by the node's face; an agent may write it directly."},
     {"name": "selected", "type": "number", "label": "Selected view", "default": 0, "min": 0, "max": 31, "integer": true, "internal": true,
-     "description": "The view the face shows and edits (its chip, from 0). It changes no picture."}
+     "description": "The view the face shows and edits (from 0). It changes no picture."}
   ],
   "outputs": [
     {"name": "views", "type": "image", "label": "Views", "list": true,
