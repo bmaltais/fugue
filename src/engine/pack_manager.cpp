@@ -1077,6 +1077,7 @@ Result<PackAdded> install(const Staged &staged, PackSummary summary, const QStri
     // The uv cache of this folder from this source: an update from the source the old pack was installed from keeps its cache, any
     // other install (a first one, another major, another source), or an update that widens the pack's needs, starts a new one. The record is written before the first move.
     const PackSource installed = replacing ? readPackSource(target) : PackSource{};
+    const QString oldCacheName = replacing ? uvCacheNameOf(target, summary.id) : QString(); // goes once an update to a new cache has worked
     const Result<PackSummary> installedPack = replacing ? summarizePack(target) : Result<PackSummary>(PackSummary{});
     QString cacheName = replacing && !staged.source.location.isEmpty() && installed.kind == staged.source.kind
                                 && installed.location == staged.source.location && installedPack && !needsWiden(installedPack->needs, summary.needs)
@@ -1169,6 +1170,8 @@ Result<PackAdded> install(const Staged &staged, PackSummary summary, const QStri
         warnings += trust.forget(summary.id, summary.oldVersion);
     for (Error &warning : warnings)
         warning = warningOf(warning);
+    if (newCache && !oldCacheName.isEmpty() && oldCacheName != cacheName)
+        warnings += removeUvCache(oldCacheName);
     return Result<PackAdded>(added, warnings);
 }
 

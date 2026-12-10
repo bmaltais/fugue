@@ -568,9 +568,11 @@ private slots:
         makePack(source(), id, "1.0.1");
         QVERIFY(updatePacks(id, {}, packs(), trustStore(), answering(Answer::Yes)).ok());
         QCOMPARE(cacheOf(), first); // the same needs: kept
+        QVERIFY(QDir().mkpath(sandbox::uvCacheFor(first)));
         makePack(source(), id, "1.0.2", true);
         QCOMPARE(updatePacks(id, {}, packs(), trustStore(), answering(Answer::Yes))->size(), 1);
         QVERIFY(cacheOf() != first);
+        QVERIFY(!QFileInfo::exists(sandbox::uvCacheFor(first))); // the old cache goes once the update to a new one has worked
         makePack(source(), id, "1.0.3", true);
         const QString second = cacheOf();
         QVERIFY(updatePacks(id, {}, packs(), trustStore(), answering(Answer::Yes)).ok());
