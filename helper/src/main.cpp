@@ -152,6 +152,7 @@
 #include <sstream>
 #include <set>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -483,6 +484,22 @@ std::string deviceName() {
     return {};
 }
 
+// The library reports progress per context (sd_ctx_set_progress_callback), where it once had one global callback: every context and the
+// upscaler get `forwardProgress`, which gives the server's sink the sampling steps and the tiles as (step, steps), as the global one
+// did, and hands a preview frame to the PreviewScope of the running job. The worker runs one job at a time.
+struct ProgressSink {
+    void (*fn)(int step, int steps, void *data) = nullptr;
+    void *data = nullptr;
+};
+ProgressSink g_progressSink;
+void forwardProgress(const sd_generation_progress_t *progress, void *);
+
+// Progress without previews: what a context or the upscaler is given when it is made, and again when a preview ends.
+void watchProgress(sd_ctx_t *ctx) {
+    const sd_progress_options_t options{false, {"none", 1, false, false}};
+    sd_ctx_set_progress_callback(ctx, forwardProgress, nullptr, &options);
+}
+
 // What loading the model files of `options` takes, about: their sizes (the weights), and a fifth
 // more for the buffers.
 size_t memoryFor(const json &options) {
@@ -537,6 +554,8 @@ public:
             fail("model_unsupported", "cannot load the upscale model " + name +
                                           ": the engine runs ESRGAN (RRDBNet) 4x models and MoSR; a 2x model that unshuffles pixels (Real-ESRGAN x2plus) is not supported");
         check(created, "loading the upscale model " + name);
+        const sd_progress_options_t quiet{false, {"none", 1, false, false}};
+        sd_upscaler_set_progress_callback(m_upscaler, forwardProgress, nullptr, &quiet);
         m_upscalerKey = key;
         return m_upscaler;
     }
@@ -565,6 +584,7 @@ public:
             status = sd_ctx_create(context.get(), &ctx);
         }
         check(status, "loading the models");
+        watchProgress(ctx);
         m_entries.push_back({key, ctx});
         return ctx;
     }
@@ -634,10 +654,10 @@ private:
 // it and renamed over it, so a reader never sees half a picture. About 8 frames a run, whatever the
 // steps. A video model has none (the frames of a clip are not worth their cost). Without
 // "preview", with "off", or in a request no one listens to, it does nothing; the library's
-// callback is global, and the worker runs one job at a time.
+// callback is the context's, which the scope sets for the job and clears after it.
 class PreviewScope {
 public:
-    PreviewScope(const json &request, const Hooks &hooks, bool video, const std::string &version) : m_hooks(hooks) {
+    PreviewScope(sd_ctx_t *ctx, const json &request, const Hooks &hooks, bool video, const std::string &version) : m_hooks(hooks), m_ctx(ctx) {
         std::string mode = request.value("preview", "");
         m_file = request.value("preview_file", "");
         if (video || m_file.empty() || !hooks.preview || (mode != "proj" && mode != "tae" && mode != "vae"))
@@ -652,38 +672,54 @@ public:
         if (params.contains("strength") && params["strength"].is_number())
             steps = fugue_helper::sampledSteps(steps, params.value("sample.args", std::string()), version,
                                                params["strength"].get<double>());
-        m_active = sd_set_preview_callback(&PreviewScope::frame, mode.c_str(), std::max(1, (steps + 7) / 8), true, false,
-                                           this) == SD_STATUS_OK;
+        const sd_progress_options_t options{false, {mode.c_str(), std::max(1, (steps + 7) / 8), true, false}};
+        m_active = sd_ctx_set_progress_callback(m_ctx, forwardProgress, this, &options) == SD_STATUS_OK;
     }
     ~PreviewScope() {
         if (m_active)
-            sd_set_preview_callback(nullptr, "none", 1, false, false, nullptr);
+            watchProgress(m_ctx);
     }
     PreviewScope(const PreviewScope &) = delete;
     PreviewScope &operator=(const PreviewScope &) = delete;
 
-private:
-    static void frame(int, int count, const sd_tensor_t *const *frames, bool, void *data) {
-        auto *self = static_cast<PreviewScope *>(data);
+    // A sampling event's denoised frame, when the library made one for it.
+    void frame(int count, const sd_tensor_t *const *frames) {
         const sd_tensor_t *image = count > 0 && frames ? frames[0] : nullptr;
         if (!image || sd_tensor_type(image) != SD_TENSOR_U8 || sd_tensor_rank(image) != 3)
             return;
         const int c = static_cast<int>(sd_tensor_dim(image, 0));
         const int w = static_cast<int>(sd_tensor_dim(image, 1));
         const int h = static_cast<int>(sd_tensor_dim(image, 2));
-        const std::string temporary = self->m_file + ".tmp";
+        const std::string temporary = m_file + ".tmp";
         std::error_code ignored;
         if (!stbi_write_png(temporary.c_str(), w, h, c, sd_tensor_data(image), w * c))
             return;
-        std::filesystem::rename(temporary, self->m_file, ignored);
+        std::filesystem::rename(temporary, m_file, ignored);
         if (!ignored)
-            self->m_hooks.preview(self->m_file);
+            m_hooks.preview(m_file);
     }
 
+private:
     const Hooks &m_hooks;
+    sd_ctx_t *m_ctx;
     std::string m_file;
     bool m_active = false;
 };
+
+void forwardProgress(const sd_generation_progress_t *progress, void *preview) {
+    if (!progress || !progress->stage)
+        return;
+    const std::string stage = progress->stage;
+    if (stage != "sampling" && stage != "tiling")
+        return;
+    if (stage == "sampling" && preview && progress->stage_data) {
+        const auto *sampling = static_cast<const sd_sampling_progress_t *>(progress->stage_data);
+        if (sampling->denoised.frame_count > 0)
+            static_cast<PreviewScope *>(preview)->frame(sampling->denoised.frame_count, sampling->denoised.frames);
+    }
+    if (g_progressSink.fn && progress->total > 0)
+        g_progressSink.fn(static_cast<int>(progress->completed), static_cast<int>(progress->total), g_progressSink.data);
+}
 
 // One image through the upscaler (the library's tiling reports each tile as progress).
 void upscaleImage(sd_upscaler_t *upscaler, const std::string &in, const std::string &out) {
@@ -781,9 +817,6 @@ struct DglFree {
 struct DglResultFree {
     void operator()(sd_dgl_result_t *r) const { sd_dgl_result_free(r); }
 };
-
-// The tracker the global tile callback feeds while a restore runs (both run on the worker thread).
-fugue_helper::RestoreProgress *g_restoreProgress = nullptr;
 
 // A whole number in [low, high] from a request value, or a refusal naming the field.
 int64_t wholeNumber(const json &params, const char *field, int64_t fallback) {
@@ -936,14 +969,14 @@ json runRestore(const json &request, Contexts &contexts, const Hooks &hooks) {
             if (!progress || !progress->stage)
                 return;
             self->tracker.stage(progress->stage, progress->completed, progress->total);
+            if (std::string_view(progress->stage) == "tiling") // a tile of the VAE's stage, one span of the bar
+                self->tracker.tiles(static_cast<int>(progress->completed), static_cast<int>(progress->total));
             if (self->hooks->progress)
                 self->hooks->progress(self->tracker.value());
         },
-        &bar);
-    g_restoreProgress = &bar.tracker;
+        &bar, nullptr);
     // A cancel asked while it loaded is heard here; later ones reach the run through sd_dgl_ctx_cancel.
     if (hooks.runningDgl && !hooks.runningDgl(dgl.get())) {
-        g_restoreProgress = nullptr;
         fail("cancelled", "restore was cancelled");
     }
     const std::string source = fugue_helper::restoreScript(json(model).dump(), json(vae).dump(), static_cast<int>(tile),
@@ -955,7 +988,6 @@ json runRestore(const json &request, Contexts &contexts, const Hooks &hooks) {
     sd_dgl_result_t *raw = nullptr;
     const sd_status_t status = sd_dgl_run(dgl.get(), source.c_str(), &binding, 1, &raw);
     std::unique_ptr<sd_dgl_result_t, DglResultFree> result(raw);
-    g_restoreProgress = nullptr;
     if (hooks.runningDgl)
         hooks.runningDgl(nullptr);
     if (status == SD_STATUS_CANCELLED)
@@ -1090,7 +1122,7 @@ json run(const json &request, Contexts &contexts, const Hooks &hooks = {}) {
     }
 
     sd_result_t *result = nullptr;
-    PreviewScope previews(request, hooks, video, sd_get_model_version_name(ctx));
+    PreviewScope previews(ctx, request, hooks, video, sd_get_model_version_name(ctx));
     // sd_generate_image clears a cancel asked before it starts, so that one is heard here.
     if (running && !running(ctx))
         fail("cancelled", op + " was cancelled");
@@ -1899,7 +1931,7 @@ public:
     }
 
     int serve() {
-        sd_set_progress_callback(&Server::progressed, this);
+        g_progressSink = {&Server::progressed, this};
         std::thread worker([this] { work(); });
         worker.detach(); // ended with the process (_Exit): a running job is not waited for
         converse([](std::string &line) { return static_cast<bool>(std::getline(std::cin, line)); });
@@ -1968,7 +2000,7 @@ public:
             sigwait(&signals, &received);
             finish();
         }).detach();
-        sd_set_progress_callback(&Server::progressed, this);
+        g_progressSink = {&Server::progressed, this};
         std::thread worker([this] { work(); });
         worker.detach();
         // A job whose client left was told to stop; one that is still running kAbandonedJobSeconds later is not going to, and every call
@@ -2015,7 +2047,7 @@ public:
     }
 
     int serveHttp(const std::string &address, int port, const std::string &key, const std::string &socketPath = {}) {
-        sd_set_progress_callback(&Server::progressed, this);
+        g_progressSink = {&Server::progressed, this};
         std::thread worker([this] { work(); });
         worker.detach();
         httplib::Server http;
@@ -2991,20 +3023,14 @@ private:
         }
     }
 
-    // sd.cpp's progress callback, on the worker thread: one status line per step.
-    static void progressed(int step, int steps, float, void *data) {
+    // forwardProgress's sink, on the worker thread: one status line per step.
+    static void progressed(int step, int steps, void *data) {
         auto *self = static_cast<Server *>(data);
         std::lock_guard<std::mutex> lock(self->m_mutex);
         if (self->m_current.empty() || steps <= 0)
             return;
         if (self->m_jobs[self->m_current].request.contains("frames")) // the frames are the progress
             return;
-        if (g_restoreProgress) { // a restore's tiles are one span of its own bar, never the whole of it
-            g_restoreProgress->tiles(step, steps);
-            self->m_progress[self->m_current] = g_restoreProgress->value();
-            self->say(self->statusOf(self->m_current, self->m_jobs[self->m_current]));
-            return;
-        }
         self->m_progress[self->m_current] = double(step) / steps;
         self->say(self->statusOf(self->m_current, self->m_jobs[self->m_current]));
     }
@@ -3354,22 +3380,22 @@ int main(int argc, char **argv) {
     fugue_helper::initTls(); // before any OpenSSL use (tls_trust.h: the portable build reads no openssl.cnf)
 #endif
     if (argc >= 2 && std::string(argv[1]) == "--inspect") {
-        sd_set_log_callback(logToStderr, nullptr);
+        sd_set_log_callback(logToStderr, nullptr, false);
         return inspectFiles(argc, argv);
     }
     if (argc >= 2 && std::string(argv[1]) == "--serve-http") {
-        sd_set_log_callback(logToStderr, nullptr);
+        sd_set_log_callback(logToStderr, nullptr, false);
         return serveHttp(argc, argv);
     }
     if (argc > 2 && std::string(argv[1]) == "--serve") {
-        sd_set_log_callback(logToStderr, nullptr);
+        sd_set_log_callback(logToStderr, nullptr, false);
         return serveOnSocket(argc, argv);
     }
     if (argc != 2) {
         std::fprintf(stderr, "usage: fugue-helper <request.json> | --inspect FILE... | --serve [--socket PATH [--idle-exit SECONDS]] | --serve-http --listen ADDR --port N --key-file FILE --models DIR[:DIR...] [--cache DIR [--cache-max GB] [--fetch-hosts HOST,...]] [--upload-dir DIR] [--upload-max GB] [--socket PATH in place of --listen and --port] [--exit-on-stdin-eof] [--idle-exit SECONDS]\n");
         return 2;
     }
-    sd_set_log_callback(logToStderr, nullptr);
+    sd_set_log_callback(logToStderr, nullptr, false);
     if (std::string(argv[1]) == "--serve")
         return Server().serve();
     runOnce(argv[1], Hooks{});
