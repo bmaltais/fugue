@@ -245,6 +245,11 @@ private slots:
         QTest::qWait(300);
         shot("5-view-one-again");
         compare(0, "view1");
+        // After the node ran, the face still looks into the panorama, not into the view the run made (that was drawn as if it were 360).
+        r.run();
+        QTest::qWait(300);
+        shot("5b-after-a-run");
+        compare(0, "view1-after-a-run");
         // Across the 0/360 edge and at the pole, where a shader's longitude jumps: no seam, the same picture as the kernel's.
         QVERIFY(r.app.model.setPanoramaCamera("look", {{"yaw", 180}, {"pitch", 0}, {"focal", 18}}));
         QTest::qWait(300);

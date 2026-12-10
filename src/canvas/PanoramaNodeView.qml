@@ -20,7 +20,7 @@ PanoramaView {
     fallback: thumbnail
     // The file is looked up again when the card's picture is another (a new run, another picture): `shown` is that dependency.
     function fileFor(shown: url): url {
-        const file = App.runs ? App.runs.imageFile(nodeId) : ""
+        const file = App.runs ? App.runs.panoramaSource(nodeId) : "" // the input panorama, never the view the node made
         return file !== "" ? "file://" + file.split("/").map(encodeURIComponent).join("/") : shown
     }
     source: fileFor(thumbnail)

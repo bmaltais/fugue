@@ -261,6 +261,9 @@ public:
     // names), for Open, Copy and Save Image; empty when it shows none or the file is gone.
     // Never the thumbnail, which is a 512 px copy.
     Q_INVOKABLE QString imageFile(const QString &node) const;
+    // 360 View's face looks into the picture arriving at its input, whatever the node made of it (imageFile gives the view for the
+    // actions); empty when there is none or the file is gone.
+    Q_INVOKABLE QString panoramaSource(const QString &node) const;
     // The same as a file URL, for QML (empty without one).
     Q_INVOKABLE QUrl imageUrl(const QString &node) const;
     // What the mask and crop editors of a node work on: {url, width, height}, empty when there is nothing. Over the node's own
@@ -446,6 +449,7 @@ private:
     };
     static QString pictureId(const QString &thumbnailUrl);
     Picture cropSource(const QString &tab, const QString &node) const;
+    static QString existingFile(const QString &path); // `path` when it is an absolute path to a file, else empty
     Picture pictureOf(const QString &tab, const QString &from) const;
     // The video a node `from` gives (its result, else a Load Video's file before it runs): its player (playerOf), else empty.
     QVariantMap videoOf(const QString &tab, const QString &from) const;

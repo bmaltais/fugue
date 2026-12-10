@@ -298,6 +298,16 @@ private slots:
         const QString second = r.runs->imageFile("look");
         QVERIFY(second != first && second != panorama);
         QCOMPARE(QImage(second).size(), QSize(1024, 1024)); // view 2 is 1:1
+        // The face keeps looking into the panorama (a view shown as the panorama is a flat picture, warped), run or not.
+        QCOMPARE(r.runs->panoramaSource("look"), panorama);
+        r.app.window->resize(1000, 700);
+        r.app.model.select({"look"});
+        QQuickItem *face = nullptr;
+        QTRY_VERIFY((face = r.byName("panoramaView")) && face->width() > 10);
+        // The file is looked up again whenever the card's picture changes (a run does): then too it is the panorama, not the view.
+        QUrl again;
+        QVERIFY(QMetaObject::invokeMethod(face, "fileFor", Q_RETURN_ARG(QUrl, again), Q_ARG(QUrl, face->property("thumbnail").toUrl())));
+        QCOMPARE(again.toLocalFile(), panorama);
         QVERIFY2(r.app.warnings.isEmpty(), qPrintable(r.app.warnings.join('\n')));
     }
 
