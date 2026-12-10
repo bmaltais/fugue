@@ -148,6 +148,9 @@ Item {
             }
         }
     }
+    // Where the strip ends, for what else sits at the view's start (the chips).
+    readonly property real stripWidth: strip.visible ? strip.width + 2 * look.unit : 0
+    readonly property real room: width - strip.width - 5 * look.unit // what the options bar has, beside the strip
     // The brush's size and hardness, over the top of the view beside the strip, for the tools that paint with it.
     Rectangle {
         objectName: "regionMaskOptionsBack"
@@ -156,7 +159,7 @@ Item {
         anchors.leftMargin: root.look.unit
         anchors.top: parent.top
         anchors.topMargin: root.look.unit
-        width: Math.min(options.implicitWidth, parent.width - strip.width - 3 * root.look.unit) + 2 * root.look.unit
+        width: Math.min(options.childrenRect.width, root.room) + 2 * root.look.unit
         height: options.height + 2 * root.look.unit
         radius: root.look.smallCorner
         color: Qt.rgba(0, 0, 0, 0.6)
@@ -164,11 +167,12 @@ Item {
             id: options
             x: root.look.unit
             y: root.look.unit
-            width: parent.width - 2 * root.look.unit
+            width: root.room
             look: root.look
             model: maskTools
             prefix: "regionMask"
             maskOptions: false
+            brushDetails: false
         }
     }
     // Why the tools are off.

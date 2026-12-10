@@ -283,7 +283,7 @@ Item {
         objectName: "viewportChips"
         visible: root.active && (hover.hovered || root.activeFocus) && root.width >= 24 * root.look.unit
         anchors.left: parent.left
-        anchors.leftMargin: root.look.unit
+        anchors.leftMargin: root.look.unit + (root.paintTools?.stripWidth ?? 0) // beside the paint strip, when there is one
         anchors.bottom: parent.bottom
         anchors.bottomMargin: root.look.unit
         spacing: root.look.unit / 2
