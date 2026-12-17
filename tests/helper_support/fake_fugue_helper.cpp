@@ -16,7 +16,9 @@
 // (conditioning.bin, latent.bin, image.png). The .bin files hold the job's params without
 // "fake" as compact JSON, so a file differs whenever what made it does; the image is a 1x1 PNG.
 // A decode with a "video_frames" param (a video model) writes video.y4m instead, as the real
-// helper does: two 16x16 gray frames at 8 a second.
+// helper does: two 16x16 gray frames at 8 a second. With "fake": {"audio": true} (or FAKE_HELPER_AUDIO set) it also writes audio.wav
+// beside it, a quarter second of a 16-bit mono tone, as a helper does for a clip with sound (MiniMax-H3). Other inputs, such as an
+// encode's or a sample's "ref_video" and "ref_video_audio", are accepted and not read.
 // With FAKE_HELPER_SIZED set, the picture is a gray PNG of the size a real one would have, so that what
 // follows can use it (a whole template run, fugue-workflows' bin/verify-templates): a decode's "width" x "height",
 // 4x an upscale's input (a video upscale's "frames" folder: each frame into output_dir/frames-out), a restore's input size. A 3D
@@ -55,6 +57,24 @@ namespace {
 
 // A 1x1 PNG.
 const QByteArray kPng = QByteArray::fromBase64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==");
+
+// A quarter second of a 16-bit mono 8 kHz tone as a WAV file.
+QByteArray tone() {
+    constexpr int rate = 8000, samples = rate / 4;
+    QByteArray data;
+    for (int i = 0; i < samples; ++i) {
+        const qint16 value = (i / 20) % 2 ? 8000 : -8000;
+        data.append(char(value & 0xff)).append(char((value >> 8) & 0xff));
+    }
+    const auto le = [](quint32 value, int bytes) {
+        QByteArray out;
+        for (int i = 0; i < bytes; ++i)
+            out.append(char((value >> (8 * i)) & 0xff));
+        return out;
+    };
+    return QByteArray("RIFF") + le(36 + quint32(data.size()), 4) + "WAVEfmt " + le(16, 4) + le(1, 2) + le(1, 2) + le(rate, 4) + le(rate * 2, 4) +
+           le(2, 2) + le(16, 2) + "data" + le(quint32(data.size()), 4) + data;
+}
 
 QByteArray bigEndian(quint32 value) {
     QByteArray bytes(4, 0);
@@ -448,6 +468,16 @@ private:
         }
         out.close();
         job->outputs = QJsonObject{{name, QJsonObject{{"path", file}}}};
+        if (video && (fake.value("audio").toBool() || !qEnvironmentVariableIsEmpty("FAKE_HELPER_AUDIO"))) {
+            const QString sound = QDir(job->request.value("output_dir").toString()).filePath("audio.wav");
+            QFile wav(sound);
+            if (!wav.open(QIODevice::WriteOnly))
+                return over(QStringLiteral("error"),
+                            {{"error", QJsonObject{{"code", "helper_failed"}, {"message", "cannot write " + sound}}}});
+            wav.write(tone());
+            wav.close();
+            job->outputs.insert("audio", QJsonObject{{"path", sound}});
+        }
         over(QStringLiteral("done"));
     }
 

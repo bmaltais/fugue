@@ -1,7 +1,7 @@
 {
   "manifest": 1,
   "id": "fugue/load-models",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "retired_inputs": ["tokenizer"],
   "name": "Load Models",
   "description": "A diffusion model with its text encoder and VAE, picked from your model folders, as one model for Text Encode, Sampler and VAE Encode. A model that reads a file of its own (MOSS Image's Qwen3.5 tokenizer, Ming-Image's Ling tokenizer) gets it from Get ready.",
@@ -20,6 +20,8 @@
      "description": "Wan 2.1 image-to-video (and first-last-frame) reads a CLIP vision model (clip_vision_h) to see its start picture. Leave empty for the other models."},
     {"name": "vae", "type": "fugue/vae", "label": "VAE", "optional": true,
      "description": "Leave empty only when a Checkpoint gives it."},
+    {"name": "audio_vae", "type": "fugue/vae", "label": "Audio VAE", "optional": true,
+     "description": "A video model that makes sound (MiniMax-H3) decodes it with an audio VAE (minimax_h3_audio_vae). Without one the clip is silent. Leave empty for the other models."},
     {"name": "checkpoint", "type": "fugue/model", "label": "Checkpoint", "optional": true,
      "description": "A checkpoint file (text encoders and VAE in one file) the Diffusion model is used with: SDXL inpainting (the inpaint UNet from the unet folder, with the SDXL checkpoint it was made for). Its text encoders and VAE are used, so Text encoder and VAE stay empty. Leave empty for the other models."},
     {"name": "high_noise_diffusion_model", "type": "fugue/diffusion-model", "label": "High-noise diffusion model", "optional": true,
