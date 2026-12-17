@@ -1,9 +1,9 @@
 {
   "manifest": 1,
   "id": "fugue/text-encode",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "name": "Text Encode",
-  "description": "Turns a prompt into conditioning for the Sampler, with the model's text encoder, and carries the reference pictures of an edit, or the first frame of a clip, to it. Kept while only the sampling changes, so a new seed does not encode the prompt again.",
+  "description": "Turns a prompt into conditioning for the Sampler, with the model's text encoder, and carries the reference pictures of an edit, or the first frame, last frame and reference video of a clip, to it. Kept while only the sampling changes, so a new seed does not encode the prompt again.",
   "category": "Diffusion",
   "keywords": ["prompt", "clip text encode", "conditioning", "negative prompt"],
   "runtime": {"kind": "builtin"},
@@ -39,9 +39,13 @@
     {"name": "clip_skip", "type": "number", "label": "CLIP skip", "optional": true, "advanced": true, "integer": true, "min": 1, "max": 12, "step": 1,
      "description": "Which layer of the CLIP text encoder the prompt is read from, counted from the end: 1 is the last layer, 2 the one before it (ComfyUI's CLIP Set Last Layer at -2, 1 at -1). Unset: the model's own, 1 for SD 1.5 and 2 for SD 2, SDXL and SD3. Many anime and Pony checkpoints are trained for 2. Only SD 1.5, SD 2, SDXL and SD3 read it (FLUX.1 takes only CLIP-L's pooled vector, which it does not change); other models ignore it."},
     {"name": "first_frame", "type": "image", "label": "First frame", "optional": true,
-     "description": "The picture a clip starts from, for an image-to-video model (Wan 2.2 I2V or TI2V). It is scaled to cover the size of Clip and cut from the middle."},
+     "description": "The picture a clip starts from, for an image-to-video model (Wan 2.2 I2V or TI2V, MiniMax-H3). It is scaled to cover the size of Clip and cut from the middle."},
+    {"name": "last_frame", "type": "image", "label": "Last frame", "optional": true, "advanced": true,
+     "description": "The picture a clip ends on (MiniMax-H3). It is scaled to cover the size of Clip and cut from the middle, as the first frame is. Needs Clip."},
+    {"name": "reference_video", "type": "video", "label": "Reference video", "optional": true, "advanced": true,
+     "description": "The clip MiniMax-H3 follows, with its sound; name it <Video 1> in the prompt. It is scaled down only (short side 768 at most, area 768 x 1344 at most), set to 24 a second and cut to the frames of Clip and to 15 s. Needs Clip; not with a first or last frame."},
     {"name": "clip", "type": "fugue/latent", "label": "Clip", "optional": true,
-     "description": "The Empty Video Latent the clip is made from: with a first frame, the size, length and rate the picture is encoded for. Wire the same one to the Sampler."}
+     "description": "The Empty Video Latent the clip is made from: its size, length and rate are always sent, and are what the frames and the reference video are fitted to. Wire the same one to the Sampler."}
   ],
   "outputs": [
     {"name": "conditioning", "type": "fugue/conditioning", "label": "Conditioning"}

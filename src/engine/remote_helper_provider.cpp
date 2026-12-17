@@ -143,7 +143,10 @@ constexpr int kCancelTries = 4;            // how often a stopped upload's cance
 constexpr int kStopLateMs = 50;            // a stop timer later than this means this process was held up, not the host
 constexpr int kStopWaitMs = 3000;           // how long a stopped model upload waits for the host to say it dropped the part
 
-// Each file a job sends: the {"path"} of its inputs (and their lists), and its reference images.
+// An image option names a file as {"image": PATH}: alone (end_image) or as the items of a list (ref_images).
+bool isImageOption(const QJsonValue &value) { return value.isObject() && value.toObject().value(QStringLiteral("image")).isString(); }
+
+// Each file a job sends: the {"path"} of its inputs (and their lists), and its image options.
 QStringList jobFiles(const JobRequest &request) {
     QStringList files;
     const auto add = [&files](const QString &path) {
@@ -155,8 +158,14 @@ QStringList jobFiles(const JobRequest &request) {
         for (const QJsonValue &item : items)
             add(item.toObject().value(QStringLiteral("path")).toString());
     }
-    for (const QJsonValue &item : request.params.value(QStringLiteral("ref_images")).toArray())
-        add(item.toObject().value(QStringLiteral("image")).toString());
+    for (auto it = request.params.begin(); it != request.params.end(); ++it) {
+        if (isImageOption(it.value()))
+            add(it.value().toObject().value(QStringLiteral("image")).toString());
+        else if (it.value().isArray())
+            for (const QJsonValue &item : it.value().toArray())
+                if (isImageOption(item))
+                    add(item.toObject().value(QStringLiteral("image")).toString());
+    }
     return files;
 }
 
@@ -650,26 +659,36 @@ void RemoteHelperProvider::submitNow(const JobRequest &request, const QHash<QStr
             return later(Reply<QJsonObject>(answer), Result<QJsonObject>(data.errors()));
         inputs.insert(it.key(), data.value());
     }
-    // Edit references are files in the generation options (ref_images: [{"image": PATH}]).
+    // An image option is a file in the generation options: {"image": PATH} alone (end_image) or as list items (ref_images). The host
+    // reads it as data: alone as {data} or {blob}, as a list item {"image": {data}}.
     QJsonObject params = request.params;
-    if (params.value("ref_images").isArray()) {
-        QJsonArray references;
-        for (const QJsonValue &item : params.value("ref_images").toArray()) {
-            QJsonObject reference = item.toObject();
-            if (reference.value("image").isString()) {
-                const QString path = reference.value("image").toString();
-                if (blobs.contains(path)) {
-                    reference.insert("image", QJsonObject{{"blob", blobs.value(path)}, {"format", formatOf(QStringLiteral("ref_images"), path)}});
-                } else {
-                    const Result<QJsonObject> data = asData(QStringLiteral("ref_images"), path);
+    for (auto it = params.begin(); it != params.end(); ++it) {
+        const QString name = it.key();
+        const auto sent = [&](const QJsonObject &option) -> Result<QJsonObject> {
+            const QString path = option.value(QStringLiteral("image")).toString();
+            if (blobs.contains(path))
+                return QJsonObject{{"blob", blobs.value(path)}, {"format", formatOf(name, path)}};
+            return asData(name, path);
+        };
+        if (isImageOption(it.value())) {
+            const Result<QJsonObject> data = sent(it.value().toObject());
+            if (!data)
+                return later(Reply<QJsonObject>(answer), Result<QJsonObject>(data.errors()));
+            it.value() = data.value();
+        } else if (it.value().isArray()) {
+            QJsonArray items;
+            for (const QJsonValue &item : it.value().toArray()) {
+                QJsonObject option = item.toObject();
+                if (isImageOption(item)) {
+                    const Result<QJsonObject> data = sent(option);
                     if (!data)
                         return later(Reply<QJsonObject>(answer), Result<QJsonObject>(data.errors()));
-                    reference.insert("image", data.value());
+                    option.insert(QStringLiteral("image"), data.value());
                 }
+                items.append(isImageOption(item) ? QJsonValue(option) : item);
             }
-            references.append(reference);
+            it.value() = items;
         }
-        params.insert("ref_images", references);
     }
     QJsonObject message{{"capability", request.capability}, {"params", params}, {"inputs", inputs}};
     if (!request.model.isEmpty())

@@ -1,19 +1,19 @@
 {
   "manifest": 1,
   "id": "fugue/empty-video-latent",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "Empty Video Latent",
-  "description": "The size, length and rate of the clip to make, for a Sampler to start from noise, on a video model such as Wan.",
+  "description": "The size, length and rate of the clip to make, for a Sampler to start from noise, on a video model such as Wan or MiniMax-H3 (sides in multiples of 32 for H3).",
   "category": "Diffusion",
   "keywords": ["empty hunyuan latent video", "empty latent video", "wan", "clip", "frames", "size", "noise"],
   "runtime": {"kind": "builtin"},
   "inputs": [
     {"name": "width", "type": "number", "label": "Width", "default": 832, "integer": true, "min": 64, "max": 4096, "step": 16},
     {"name": "height", "type": "number", "label": "Height", "default": 480, "integer": true, "min": 64, "max": 4096, "step": 16},
-    {"name": "frames", "type": "number", "label": "Frames", "default": 33, "integer": true, "min": 1, "max": 241, "step": 4,
-     "description": "Wan makes 4 n + 1 frames (33, 81); the model rounds another count to one."},
+    {"name": "frames", "type": "number", "label": "Frames", "default": 33, "integer": true, "min": 1, "max": 362, "step": 4,
+     "description": "Wan makes 4 n + 1 frames (33, 81); MiniMax-H3 makes 17 n + 5 at 24 a second (124 is 5 s, 362 is 15 s). The model rounds another count to its own."},
     {"name": "fps", "type": "number", "label": "Frames per second", "default": 16, "integer": true, "min": 1, "max": 60,
-     "description": "Wan 2.1 and 2.2 14B are made for 16, Wan 2.2 5B for 24."}
+     "description": "Wan 2.1 and 2.2 14B are made for 16, Wan 2.2 5B and MiniMax-H3 for 24."}
   ],
   "outputs": [
     {"name": "latent", "type": "fugue/latent", "label": "Latent"}

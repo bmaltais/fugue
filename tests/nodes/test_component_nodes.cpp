@@ -201,14 +201,15 @@ MediaHandle picture(Bench &bench, const QString &name, int width, int height, in
 
 // A test video of this size, length and rate (ffmpeg's test pattern, H.264 in Matroska), probed as a
 // Load Video does.
-MediaHandle testVideo(Bench &bench, const QString &name, int width, int height, int frames, int fps) {
+MediaHandle testVideo(Bench &bench, const QString &name, int width, int height, int frames, int fps, bool sound = false) {
     const QString path = bench.dir.filePath(name);
-    const Result<QByteArray> made = ffmpeg::run(
-        QStringLiteral("ffmpeg"),
-        {"-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
-         QStringLiteral("testsrc2=size=%1x%2:rate=%3:duration=%4").arg(width).arg(height).arg(fps).arg(double(frames) / fps, 0, 'f', 4),
-         "-frames:v", QString::number(frames), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-f", "matroska", path},
-        QStringLiteral("node_failed"));
+    const QString seconds = QString::number(double(frames) / fps, 'f', 4);
+    QStringList args{"-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                     QStringLiteral("testsrc2=size=%1x%2:rate=%3:duration=%4").arg(width).arg(height).arg(fps).arg(seconds)};
+    if (sound)
+        args << "-f" << "lavfi" << "-i" << QStringLiteral("sine=frequency=440:duration=%1").arg(seconds) << "-c:a" << "flac";
+    args << "-frames:v" << QString::number(frames) << "-c:v" << "libx264" << "-pix_fmt" << "yuv420p" << "-f" << "matroska" << path;
+    const Result<QByteArray> made = ffmpeg::run(QStringLiteral("ffmpeg"), args, QStringLiteral("node_failed"));
     if (!made)
         qFatal("ffmpeg: %s", qPrintable(made.error().message));
     const Result<MediaHandle> video = MediaHandle::probe(MediaType::Video, path, bench.hashes);
@@ -1716,6 +1717,204 @@ private slots:
         QVERIFY(clip.path().startsWith(bench.workDir()));
     }
 
+    // --- MiniMax-H3 (#1143): a last frame and a reference video, carried to the Sampler, and the sound of the clip ---
+
+    // The last frame goes as the param end_image at the clip's size; the reference video as ref_video (YUV4MPEG2) and ref_video_audio
+    // (WAV): at 24 fps, scaled down only, cut to the clip's frames. Both ride the conditioning, and the Sampler sends them again.
+    void textEncodeSendsALastFrameAndAReferenceVideoAndTheSamplerSendsThemAgain() {
+        Bench bench;
+        const QJsonObject model = bench.loaded(bench.wan());
+        const MediaHandle last = picture(bench, "end.png", 400, 300);
+        const MediaHandle reference = testVideo(bench, "ref.mkv", 160, 96, 48, 24, true);
+        const Result<Values> clip = bench.run(kEmptyVideoLatent, {{"width", Value(320)}, {"height", Value(192)}, {"frames", Value(33)}, {"fps", Value(24)}});
+        const Values inputs{{"model", Value(model)}, {"prompt", Value("<Video 1> runs")}, {"last_frame", Value(last)},
+                            {"reference_video", Value(reference)}, {"clip", clip->value("latent")}};
+        const Result<JobRequest> encode = bench.request(kTextEncode, inputs);
+        QVERIFY2(encode, encode ? "" : qPrintable(encode.error().message));
+        const auto check = [&](const JobRequest &request) {
+            const QString end = request.params.value("end_image").toObject().value("image").toString();
+            const vips::VImage png = vips::VImage::new_from_file(end.toUtf8().constData());
+            QCOMPARE(QSize(png.width(), png.height()), QSize(320, 192));
+            QVERIFY(!request.inputs.contains("image")); // no first frame
+            QFile y4m(request.inputs.value("ref_video").toObject().value("path").toString());
+            QVERIFY(y4m.open(QIODevice::ReadOnly));
+            const QByteArray header = y4m.readLine();
+            QVERIFY2(header.contains(" W160 H96 F24:1 "), header.constData()); // scaled down only: this one is small enough
+            QCOMPARE((y4m.size() - header.size()) / (6 + 160 * 96 * 3 / 2), qint64(33)); // the clip's frames
+            QVERIFY(QFileInfo(request.inputs.value("ref_video_audio").toObject().value("path").toString()).size() > 44);
+        };
+        check(encode.value());
+        QCOMPARE(encode->params.value("video_frames").toInt(), 33);
+
+        const Result<Values> out = bench.outputs(
+            kTextEncode, inputs, JobResult{QJsonObject{{"conditioning", QJsonObject{{"path", bench.workDir() + "/conditioning.bin"}}}}, {}});
+        QVERIFY(out);
+        const QJsonObject meta = out->value("conditioning").json().toObject().value("meta").toObject();
+        QCOMPARE(meta.value("last_frame").toObject(), last.toJson());
+        QCOMPARE(meta.value("reference_video").toObject(), reference.toJson());
+        QVERIFY(!meta.contains("first_frame"));
+
+        const Values sampling{{"model", Value(model)}, {"conditioning", out->value("conditioning")}, {"latent", clip->value("latent")},
+                              {"seed", Value(1)}, {"steps", Value(4)}};
+        const Result<JobRequest> sample = bench.request(kSampler, sampling);
+        QVERIFY2(sample, sample ? "" : qPrintable(sample.error().message));
+        check(sample.value());
+
+        const Result<Values> other = bench.run(kEmptyVideoLatent, {{"width", Value(320)}, {"height", Value(192)}, {"frames", Value(81)}, {"fps", Value(24)}});
+        Values wrong = sampling;
+        wrong.insert("latent", other->value("latent"));
+        const Result<JobRequest> mismatch = bench.request(kSampler, wrong);
+        QVERIFY(!mismatch);
+        QCOMPARE(mismatch.error().input, QStringLiteral("latent"));
+        QVERIFY(mismatch.error().message.contains("33 frames"));
+    }
+
+    void aReferenceVideoOfUnderFiveFramesIsRefused() {
+        Bench bench;
+        const MediaHandle reference = testVideo(bench, "short.mkv", 64, 64, 3, 24);
+        const Result<Values> clip = bench.run(kEmptyVideoLatent, {{"width", Value(320)}, {"height", Value(192)}, {"frames", Value(33)}, {"fps", Value(24)}});
+        const Result<JobRequest> request = bench.request(
+            kTextEncode, {{"model", Value(bench.loaded(bench.wan()))}, {"prompt", Value("x")}, {"reference_video", Value(reference)},
+                          {"clip", clip->value("latent")}});
+        QVERIFY(!request);
+        QCOMPARE(request.error().code, QStringLiteral("input_invalid"));
+        QCOMPARE(request.error().input, QStringLiteral("reference_video"));
+    }
+
+    // A reference video is scaled down only (short side 768, area 768 x 1344) to even sides; one without sound sends no WAV.
+    void aLargeReferenceVideoIsScaledDownAndOneWithoutSoundSendsNoWav() {
+        Bench bench;
+        const MediaHandle reference = testVideo(bench, "big.mkv", 1920, 1080, 12, 24);
+        QVERIFY(!reference.hasAudio());
+        const Result<Values> clip = bench.run(kEmptyVideoLatent, {{"width", Value(320)}, {"height", Value(192)}, {"frames", Value(9)}, {"fps", Value(24)}});
+        const Result<JobRequest> request = bench.request(
+            kTextEncode, {{"model", Value(bench.loaded(bench.wan()))}, {"prompt", Value("<Video 1>")}, {"reference_video", Value(reference)},
+                          {"clip", clip->value("latent")}});
+        QVERIFY2(request, request ? "" : qPrintable(request.error().message));
+        QFile y4m(request->inputs.value("ref_video").toObject().value("path").toString());
+        QVERIFY(y4m.open(QIODevice::ReadOnly));
+        const QByteArray header = y4m.readLine();
+        QVERIFY2(header.contains(" W1354 H762 F24:1 "), header.constData());
+        QCOMPARE((y4m.size() - header.size()) / (6 + 1354 * 762 + 2 * 677 * 381), qint64(9));
+        QVERIFY(!request->inputs.contains("ref_video_audio"));
+    }
+
+    // A Clip with 1 to 4 frames is the clip's fault: it is said on Clip, not on the reference video.
+    void aClipTooShortForAReferenceVideoIsSaidOnTheClip() {
+        Bench bench;
+        const MediaHandle reference = testVideo(bench, "ok.mkv", 64, 64, 12, 24);
+        const Result<Values> clip = bench.run(kEmptyVideoLatent, {{"width", Value(320)}, {"height", Value(192)}, {"frames", Value(1)}, {"fps", Value(24)}});
+        const Result<JobRequest> request = bench.request(
+            kTextEncode, {{"model", Value(bench.loaded(bench.wan()))}, {"prompt", Value("x")}, {"reference_video", Value(reference)},
+                          {"clip", clip->value("latent")}});
+        QVERIFY(!request);
+        QCOMPARE(request.error().input, QStringLiteral("clip"));
+        QVERIFY(request.error().message.contains("The clip has 1 frames"));
+    }
+
+    // A reference video does not go with a first or last frame: said on the video before any run.
+    void aReferenceVideoWithAFirstOrLastFrameIsRefusedByTheCheck() {
+        Bench bench;
+        const MediaHandle frame = picture(bench, "f.png", 64, 64);
+        const MediaHandle reference = testVideo(bench, "r.mkv", 64, 64, 12, 24);
+        const Values base{{"model", Value(bench.loaded(bench.wan()))}, {"prompt", Value("x")}, {"reference_video", Value(reference)}};
+        for (const char *name : {"first_frame", "last_frame"}) {
+            Values inputs = base;
+            inputs.insert(name, Value(frame));
+            const Errors found = bench.kernels.provider(kTextEncode)->check(bench.context(kTextEncode, inputs));
+            QCOMPARE(found.size(), 1);
+            QCOMPARE(found.first().code, QStringLiteral("input_invalid"));
+            QCOMPARE(found.first().input, QStringLiteral("reference_video"));
+        }
+        QVERIFY(bench.kernels.provider(kTextEncode)->check(bench.context(kTextEncode, base)).isEmpty());
+    }
+
+    // A linked video Clip alone is carried with the conditioning (no frames, no reference video), so the Sampler refuses a latent of
+    // another clip; without a Clip nothing is carried and no video option is sent.
+    void aClipAloneIsCarriedAndTheSamplerChecksIt() {
+        Bench bench;
+        const QJsonObject model = bench.loaded(bench.wan());
+        const Result<Values> clip = bench.run(kEmptyVideoLatent, {{"width", Value(320)}, {"height", Value(192)}, {"frames", Value(33)}, {"fps", Value(16)}});
+        const Result<Values> other = bench.run(kEmptyVideoLatent, {{"width", Value(320)}, {"height", Value(192)}, {"frames", Value(81)}, {"fps", Value(16)}});
+        const JobResult stage{QJsonObject{{"conditioning", QJsonObject{{"path", bench.workDir() + "/conditioning.bin"}}}}, {}};
+        const Values linked{{"model", Value(model)}, {"prompt", Value("a fox")}, {"clip", clip->value("latent")}};
+        const Result<Values> out = bench.outputs(kTextEncode, linked, stage);
+        QVERIFY(out);
+        const QJsonObject meta = out->value("conditioning").json().toObject().value("meta").toObject();
+        QCOMPARE(meta.value("clip").toObject().value("frames").toInt(), 33);
+        QVERIFY(!meta.contains("first_frame") && !meta.contains("last_frame") && !meta.contains("reference_video"));
+        const Values sampling{{"model", Value(model)}, {"conditioning", out->value("conditioning")}, {"latent", clip->value("latent")},
+                              {"seed", Value(1)}, {"steps", Value(4)}};
+        QVERIFY(bench.request(kSampler, sampling));
+        Values wrong = sampling;
+        wrong.insert("latent", other->value("latent"));
+        const Result<JobRequest> mismatch = bench.request(kSampler, wrong);
+        QVERIFY(!mismatch);
+        QCOMPARE(mismatch.error().input, QStringLiteral("latent"));
+
+        // No Clip: nothing carried, nothing sent, and any latent is sampled.
+        const Values plain{{"model", Value(model)}, {"prompt", Value("a fox")}};
+        const Result<JobRequest> request = bench.request(kTextEncode, plain);
+        QVERIFY(request);
+        QVERIFY(!request->params.contains("video_frames") && !request->params.contains("width"));
+        const Result<Values> bare = bench.outputs(kTextEncode, plain, stage);
+        QVERIFY(bare);
+        QVERIFY(!bare->value("conditioning").json().toObject().value("meta").toObject().contains("clip"));
+        Values any = sampling;
+        any.insert("conditioning", bare->value("conditioning"));
+        any.insert("latent", other->value("latent"));
+        QVERIFY(bench.request(kSampler, any));
+    }
+
+    void loadModelsSendsTheAudioVae() {
+        Bench bench;
+        QJsonObject parts = bench.wan();
+        parts.insert("audio_vae", bench.model("fugue/vae", "vae/minimax_h3_audio_vae_fp32.safetensors"));
+        const QJsonObject model = bench.loaded(parts);
+        QCOMPARE(model.value("derived").toObject().value("audio_vae").toObject(), parts.value("audio_vae").toObject());
+        const Result<JobRequest> request = bench.request(kTextEncode, {{"model", Value(model)}, {"prompt", Value("a fox")}});
+        QVERIFY2(request, request ? "" : qPrintable(request.error().message));
+        QCOMPARE(request->params.value("context").toObject().value("audio_vae_path").toString(),
+                 Bench::modelPath("vae/minimax_h3_audio_vae_fp32.safetensors"));
+        QVERIFY(!bench.request(kTextEncode, {{"model", Value(bench.loaded(bench.wan()))}, {"prompt", Value("a fox")}})
+                     ->params.value("context").toObject().contains("audio_vae_path"));
+    }
+
+    // A clip with sound (the helper's audio.wav) carries it as FLAC; a Wan clip has none.
+    void vaeDecodeVideoKeepsTheSoundTheHelperWrote() {
+        Bench bench;
+        const QJsonObject latent{{"data", "fugue/latent"},
+                                 {"path", "/l.bin"},
+                                 {"meta", QJsonObject{{"width", 16}, {"height", 16}, {"frames", 2}, {"fps", 8}, {"model", bench.loaded(bench.wan())}}}};
+        QByteArray y4m = "YUV4MPEG2 W16 H16 F8:1 Ip A1:1 C420jpeg\n";
+        for (int frame = 0; frame < 8; ++frame)
+            y4m += "FRAME\n" + QByteArray(16 * 16 + 2 * 8 * 8, char(100 + frame));
+        const QString frames = bench.workDir() + "/video.y4m", sound = bench.workDir() + "/audio.wav";
+        writeFile(frames, y4m);
+        const Result<QByteArray> wav = ffmpeg::run(QStringLiteral("ffmpeg"),
+                                                   {"-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", "-c:a",
+                                                    "pcm_f32le", sound},
+                                                   QStringLiteral("node_failed"));
+        QVERIFY(wav);
+        const auto codecs = [&](const MediaHandle &clip) {
+            const Result<QByteArray> found = ffmpeg::run(QStringLiteral("ffprobe"),
+                                                         {"-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0", clip.path()},
+                                                         QStringLiteral("node_failed"));
+            return found ? QString::fromUtf8(found.value()).split('\n', Qt::SkipEmptyParts) : QStringList();
+        };
+        const Result<Values> silent = bench.outputs(kVaeDecodeVideo, {{"latent", Value(latent)}},
+                                                    JobResult{QJsonObject{{"video", QJsonObject{{"path", frames}}}}, {}});
+        QVERIFY(silent);
+        QVERIFY(!silent->value("video").media().hasAudio());
+        QCOMPARE(codecs(silent->value("video").media()), QStringList{"ffv1"});
+        const Result<Values> voiced = bench.outputs(
+            kVaeDecodeVideo, {{"latent", Value(latent)}},
+            JobResult{QJsonObject{{"video", QJsonObject{{"path", frames}}}, {"audio", QJsonObject{{"path", sound}}}}, {}});
+        QVERIFY2(voiced, voiced ? "" : qPrintable(voiced.error().message));
+        QVERIFY(voiced->value("video").media().hasAudio());
+        QCOMPARE(codecs(voiced->value("video").media()), (QStringList{"ffv1", "flac"}));
+    }
+
     void aTextToVideoGraphRunsInStagesOnTheHelper() {
         Bench bench;
         const QJsonObject parts = bench.wan();
@@ -1745,6 +1944,56 @@ private slots:
         QCOMPARE(clip.value("type").toString(), QStringLiteral("video"));
         QCOMPARE(clip.value("frames").toInt(), 2);
         QVERIFY(clip.value("hash").toString().startsWith("sha256:"));
+        QVERIFY(!clip.value("has_audio").toBool());
+
+        // A helper that writes audio.wav (MiniMax-H3's decode): the clip carries the sound.
+        qputenv("FAKE_HELPER_AUDIO", "1");
+        const auto unset = qScopeGuard([] { qunsetenv("FAKE_HELPER_AUDIO"); });
+        const QList<QJsonObject> voiced = fugue(bench, log, {"run", flow, "--to", "decode", "--set", "sample.seed=2", "--wait", "--json"});
+        QVERIFY(!voiced.isEmpty());
+        QCOMPARE(voiced.last().value("status").toString(), QStringLiteral("ok"));
+        QVERIFY(doneOutputs(voiced, "decode").value("video").toObject().value("has_audio").toBool());
+    }
+
+    // A changed last frame or reference video is a new Text Encode and Sampler run (their conditioning and files differ); an unchanged
+    // graph is not run again.
+    void aChangedLastFrameOrReferenceVideoEncodesAndSamplesAgain() {
+        Bench bench;
+        const auto node = [](const QString &type, const QString &version, const QJsonObject &inputs) {
+            return QJsonObject{{"type", type}, {"version", version}, {"inputs", inputs}};
+        };
+        const auto from = [](const QString &output) { return QJsonObject{{"from", output}}; };
+        QVERIFY(QDir(bench.dir.path()).mkpath("inputs")); // the folder a run may read
+        const QString last = picture(bench, "inputs/last.png", 64, 64).path(), last2 = picture(bench, "inputs/last2.png", 80, 48).path();
+        const QString video = testVideo(bench, "inputs/ref.mkv", 64, 64, 12, 24).path(),
+                      video2 = testVideo(bench, "inputs/ref2.mkv", 96, 64, 12, 24).path();
+        const QJsonObject nodes{
+            {"models", node(kLoadModels, "1.0.0", bench.wan())},
+            {"last", node(QStringLiteral("fugue/load-image"), "1.3.0", {{"file", last}})},
+            {"ref", node(QStringLiteral("fugue/load-video"), "1.0.0", {{"file", video}})},
+            {"size", node(kEmptyVideoLatent, "1.0.0", {{"width", 480}, {"height", 272}, {"frames", 33}})},
+            {"encode", node(kTextEncode, "1.6.0", {{"model", from("models.model")}, {"prompt", "<Video 1>"}, {"last_frame", from("last.image")},
+                                                    {"reference_video", from("ref.video")}, {"clip", from("size.latent")}})},
+            {"sample", node(kSampler, "1.0.0", {{"model", from("models.model")}, {"conditioning", from("encode.conditioning")},
+                                                {"latent", from("size.latent")}, {"seed", 1}, {"steps", 4}})}};
+        const QString flow = bench.dir.filePath("h3-flow.fugue");
+        writeFile(flow, QJsonDocument(QJsonObject{{"fugue", 1}, {"graph", QJsonObject{{"nodes", nodes}}}}).toJson(QJsonDocument::Compact));
+        const QString log = bench.dir.filePath("helper.log");
+        const auto run = [&](const QStringList &sets) {
+            QFile::remove(log);
+            QStringList args{"run", flow, "--to", "sample", "--wait", "--json"};
+            for (const QString &set : sets)
+                args << "--set" << set;
+            const QList<QJsonObject> events = fugue(bench, log, args);
+            if (events.isEmpty() || events.last().value("status").toString() != QLatin1String("ok"))
+                return QStringList{"failed"};
+            return jobs(log);
+        };
+        const QStringList both{"text.encode", "latent.sample"};
+        QCOMPARE(run({}), both);
+        QCOMPARE(run({}), QStringList{}); // nothing changed: all kept
+        QCOMPARE(run({"last.file=" + last2}), both);
+        QCOMPARE(run({"last.file=" + last2, "ref.file=" + video2}), both);
     }
 
     // --- VAE Decode and VAE Encode ---
@@ -2440,7 +2689,10 @@ private slots:
                                         {"clip", clip->value("latent")}});
         QVERIFY(request);
         QVERIFY(!request->inputs.contains("image"));
-        QVERIFY(!request->params.contains("video_frames")); // the clip is the Sampler's and the first frame's
+        // With Clip linked the encode always sends the clip's options, so every stage of a generation takes the same ones.
+        QCOMPARE(request->params.value("video_frames").toInt(), 33);
+        QCOMPARE(request->params.value("width").toInt(), 832);
+        QCOMPARE(request->params.value("fps").toInt(), 16);
     }
 
     void aFirstFrameNeedsAVideoClip() {

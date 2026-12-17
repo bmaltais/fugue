@@ -2772,7 +2772,8 @@ private:
 
     // What a link gives: the output it reads, or for a linked job what the node will make (the descriptor and the job to read it from).
     Value linkedValue(const PortRef &from, bool &unknown) const {
-        const NodeRun &source = m_nodes.constFind(from.node).value();
+        const auto found = m_nodes.constFind(from.node);
+        const NodeRun &source = found.value();
         if (source.phase != Phase::Finished && source.predictedValid)
             return source.predicted.value(from.port);
         if (source.state == NodeState::Stale)

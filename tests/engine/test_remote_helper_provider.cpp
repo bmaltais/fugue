@@ -394,6 +394,50 @@ private slots:
         QCOMPARE(image.value("format").toString(), QStringLiteral("png"));
     }
 
+    // MiniMax-H3 (#1143): the last frame is an image option alone ({"image": PATH}), and the reference video and its sound and the first
+    // frame are inputs; every one reaches the host as data.
+    void aLoneImageOptionAndTheVideoInputsGoAsData() {
+        Host host;
+        host.op("submit", [](const QJsonObject &) { return HttpResponse{200, json({{"job", "j1"}})}; });
+        const auto remote = provider(host);
+        const QString last = m_dir.filePath("last-frame.png"), first = m_dir.filePath("first-frame.png"), video = m_dir.filePath("ref.y4m"),
+                      sound = m_dir.filePath("ref.wav");
+        writeFile(last, "LAST");
+        writeFile(first, "FIRST");
+        writeFile(video, "VIDEO");
+        writeFile(sound, "SOUND");
+        JobRequest request = sample(newDir("out1d"));
+        request.params.insert("end_image", QJsonObject{{"image", last}});
+        request.inputs = QJsonObject{{"image", QJsonObject{{"path", first}}},
+                                     {"ref_video", QJsonObject{{"path", video}}},
+                                     {"ref_video_audio", QJsonObject{{"path", sound}}}};
+        QVERIFY(await<QString>([&](Reply<QString> r) { remote->submit(request, r); }).ok());
+        const QJsonObject sent = host.last("submit");
+        const auto data = [](const QJsonObject &object) { return QByteArray::fromBase64(object.value("data").toString().toLatin1()); };
+        const QJsonObject end = sent.value("params").toObject().value("end_image").toObject();
+        QCOMPARE(data(end), QByteArray("LAST"));
+        QCOMPARE(end.value("format").toString(), QStringLiteral("png"));
+        QVERIFY(!end.contains("image"));
+        const QJsonObject inputs = sent.value("inputs").toObject();
+        QCOMPARE(data(inputs.value("image").toObject()), QByteArray("FIRST"));
+        QCOMPARE(data(inputs.value("ref_video").toObject()), QByteArray("VIDEO"));
+        QCOMPARE(inputs.value("ref_video").toObject().value("format").toString(), QStringLiteral("y4m"));
+        QCOMPARE(data(inputs.value("ref_video_audio").toObject()), QByteArray("SOUND"));
+        QCOMPARE(inputs.value("ref_video_audio").toObject().value("format").toString(), QStringLiteral("wav"));
+    }
+
+    void anUnreadableImageOptionFailsTheSubmit() {
+        Host host;
+        host.op("submit", [](const QJsonObject &) { return HttpResponse{200, json({{"job", "j1"}})}; });
+        const auto remote = provider(host);
+        JobRequest request = sample(newDir("out1e"));
+        request.params.insert("end_image", QJsonObject{{"image", m_dir.filePath("gone.png")}});
+        const Result<QString> job = await<QString>([&](Reply<QString> r) { remote->submit(request, r); });
+        QVERIFY(!job.ok());
+        QCOMPARE(job.errors().first().code, QStringLiteral("node_failed"));
+        QCOMPARE(host.count("submit"), 0);
+    }
+
     // #173: a sample's mask and its picture are PNG files the host reads from the job's work dir.
     void aMaskAndItsPictureGoAsPngData() {
         Host host;
