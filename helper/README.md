@@ -260,6 +260,14 @@ with a `fugue.*` option or the noise-level reading of strength):
 | `sample` | `positive`, `negative`, `unconditional_text`; `image_base` or `base` from `init_latent` | the program's result latent |
 | `decode` | the result latent | the program's own return |
 
+MiniMax H3 video goes through the same cut. Its latent is one tensor that packs the sound in with the picture
+(`pack_av(video, audio * audio_scale)`, `audio_scale` the flow shift over 3), so the decode must unpack with the
+sample's shift: the sample's latent file carries it as the meta `audio_scale`, the decode rewrites the `sound_latent`
+binding's `audio_scale` to that value, and a file without it is refused. An H3 clip is not redrawn from a start latent
+(`init_video` and `init_latent_in` are refused: the clip goes in as a reference video, `ref_video` and
+`ref_video_audio`, which encode and sample both read). The decode writes `video.y4m` and, when the clip has sound,
+`audio.wav` (`src/media_file.h` reads and writes both files).
+
 These names, with `sigmas`, `full_sigmas`, `pos`, `mask_pixels`, `split` and the `latent` field of the
 `return`, are the contract with the templates. A name that is gone is an error naming it, not a wrong
 picture. A start latent with no picture binds a blank `init_image`, so the template takes its image-to-image
@@ -628,7 +636,8 @@ latent as `"init_latent"` with `params.strength` (0 to 1: the part of the sampli
 an image; Wan 2.2's high-noise pass is skipped when `strength` leaves only the low-noise steps), and a
 `generate` takes the clip as `"init_video"`; the staged run and the `generate` run give the same pixels. A
 latent or clip of another size or length than the request's is `input_invalid`; so is `init_video` for an image
-model, and a model that does audio (LTX, MiniMax H3, S2V) or a latent upscale.
+model, and a model that does LTX audio, S2V or a latent upscale. MiniMax H3 is the exception that cannot start from a
+clip (its latent carries the sound); it follows one as a reference video (The seam).
 
 ```sh
 fugue-helper-cuda vae.json   # {"op": "vae_encode", "video": "src.y4m", "latent": "init.bin", "context": {...}, "params": {...}}
@@ -756,6 +765,7 @@ speed work stay (owner, 2026-11-30).
 | `d1844d2` Merge upstream master 5fdf590 into fugue, then `279eb07`, `cf080fd`, `f393048` (format) | (made in the fork, pushed without a fork PR) | Upstream's 29 commits since `b3319c0` (Kandinsky ImageSR 2.0, Nucleus-Image, weight residency, a split conditioner), ggml `a30080c`. Conflicts: listed in `d1844d2`'s message. `279eb07`: the dense-w1 LoKr path keeps a batched input's shape (upstream `ac0441a`; it merged cleanly and was wrong). `cf080fd`: `keep_one_token` moved to `sd::` for its engine test. No fork commit became redundant. Ming-Image t2i, Klein 9B INT8 (staged too) and a Krea 2 Edit with its LoRA are pixel-identical to `bb2a427` on the 3090. `sd_dgl_tensor_input_t` is now `sd_dgl_input_t` |
 | `ad750f8`, `d62edf0` Ming-Image reference pictures (`ref_images`): the text encoder's vision tower reads each, and each is a frame of the DiT at the output size, cut from the middle to its shape | (made in the fork, on its branch `ming-refs` off `fugue` at `f393048`, not merged into `fugue` yet) | Upstream refuses Ming references and nobody has them in progress. Text-to-image output pixel-identical. Offering it upstream is the owner's call |
 | `6fa7354` Merge upstream master 1f84309 into fugue (Ideogram 4.6 Dev, leejet#2565), then the Sage rule | (made in the fork; [PR 4](https://github.com/bmaltais/stable-diffusion.cpp/pull/4)) | Upstream's 31 commits since `5fdf590`; ggml `5db9ef6`. Upstream's C API moved progress and previews to per-context callbacks (`sd_ctx_set_progress_callback`, `sd_upscaler_set_progress_callback`, `sd_set_log_callback` takes `use_output_thread`): `helper/src/main.cpp` follows (`forwardProgress`, `PreviewScope(ctx, ...)`). Execution engine: `ensure_capacity` moved to `weights/residency_capacity.cpp`, the fork's failure notes with it. Klein 9B INT8 512x512 4 steps on the 3090: byte-identical to `7b9e178` with `sage_attn=false`, 30 dB with Sage (the default here; upstream's CUDA attention path replaced the fork's Sage block, the fork's "only where it beats flash" rule kept); Ideogram 4.6 Dev Q8_0 + INT8 ConvRot Qwen3-VL encoder loads and draws |
+| `c1e5870` MiniMax-H3 video runs in stages: the sample's latent file carries `audio_scale`, the decode unpacks the sound with it (`fugue_stage.cpp` `run_video`); a start latent or `init_video` is refused for H3 | (#1143, made in the fork; the fork PR is open until it merges, then this pin moves to the fork's commit) | Encode, sample and decode as separate processes should equal one `generate`, the video and its sound; the GB10 check (Moving the pin) was not run yet when this row was written |
 
 Each fork commit's message says which Fugue commit it came from. New engine commits go on the fork alone; add a row
 here with the fork's short hash.
@@ -802,7 +812,7 @@ and checked at every upstream upgrade.
 | --- | --- | --- | --- |
 | `fugue.soft_mask` (bool, image) | Differential diffusion ([arXiv 2306.00950](https://arxiv.org/abs/2306.00950), written from the paper: its repository has no licence). A mask's gray is a change strength: a latent cell with value `m` is redrawn from step `i` of `k` when `m > (k - 1 - i) / k` and held to the start latent before | `config.h`, `api/options.cpp` (the option); `api/fugue_stage.cpp` (no threshold on `mask_pixels` when on, kept for an inpaint model; `soft_mask = true` on `sample`); `dgl/models/diffusion_prediction.h` (`blend_mask`), `dgl/ops/sampling.*`, `dgl/bindings/arguments.cpp`, `registration.cpp` (a defaulted `soft_mask` argument of `sample`) | not sent yet: [the description](../docs/differential-diffusion-upstream.md) is ready for the owner (#179) |
 | `fugue.variation_seed` (int), `fugue.variation_strength` (0 to 1; image) | Variation seeds (#553): the start noise is `fugue::slerp(noise(seed), noise(variation_seed), strength)`, a per-batch-item spherical blend (ComfyUI_essentials' KSamplerVariationsWithNoise form), drawn from a second generator so `rng` keeps the main seed's stream; a variation seed equal to the seed is seed + 1. Strength 0: the program is unchanged. Image, edit and inpaint programs only (not hires, layered, HiDream-O1's `eta` noise is blended before the multiply, video) | `config.h`, `api/options.cpp` (the options); `api/fugue_stage.cpp` (`sampling_edits` rewrites `start`; the `fugue::slerp` operation) | not proposed |
-| `fugue.init_video` (string, video; with `fugue.init_latent_in` / `_out` for a video) | Video to video: a YUV4MPEG2 clip is encoded with the VAE (or its latent is read) and replaces the start latent, and `strength` below 1 drops the first sigmas of the schedule (the high-noise pass of Wan 2.2 first), as image to image does. Not for LTX, MiniMax H3, S2V or a latent upscale | `config.h`, `api/options.cpp` (the option); `api/fugue_stage.cpp` (`read_y4m`, `fugue::load_clip`, `base` and `sigmas` of the Wan program) | not sent yet; library `strength` for a video is read by LTX only upstream |
+| `fugue.init_video` (string, video; with `fugue.init_latent_in` / `_out` for a video) | Video to video: a YUV4MPEG2 clip is encoded with the VAE (or its latent is read) and replaces the start latent, and `strength` below 1 drops the first sigmas of the schedule (the high-noise pass of Wan 2.2 first), as image to image does. Not for LTX, MiniMax H3 (it follows a clip as a reference video instead), S2V or a latent upscale | `config.h`, `api/options.cpp` (the option); `api/fugue_stage.cpp` (`read_y4m`, `fugue::load_clip`, `base` and `sigmas` of the Wan program) | not sent yet; library `strength` for a video is read by LTX only upstream |
 
 When an upstream PR is merged and the fork is rebased onto it, drop the commit.
 
@@ -864,6 +874,11 @@ The pin moves only on purpose (spec 8.10).
      need one, it needs its own stage work;
    - Wan (T2V) staged: encode, sample and decode as separate processes, and one `generate`
      run of the same request: the frames must be the same;
+   - MiniMax H3 video staged (#1143): `encode`, `sample`, `decode` as separate processes against one `generate` of the same
+     request (256x256, 22 frames, 24 fps, 2 steps, the turbo LoRA, a fixed seed), for text to video, a first and last frame
+     (`params.init_image` and `params.end_image` in each stage) and a reference video with sound (`ref_video`,
+     `ref_video_audio`): `video.y4m` and `audio.wav` must be byte for byte the same. The decode must read `audio_scale`
+     from the latent file (`sound_latent` in `video_h3.dgl` is the binding it rewrites);
    - Wan 2.2 I2V the same way, with `"image"` in the encode and the sample and `params.init_image`
      (`{"image": PATH}`) in the `generate` run;
    - Wan video to video: `vae_encode` of a clip (`"video"`), `encode`, `sample` with `"init_latent"` and

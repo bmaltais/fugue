@@ -3832,8 +3832,13 @@ it as a module folder and run it with no code of its own in Fugue.
   pass of a Wan 2.2 14B first (only the low-noise model runs when `strength` leaves its steps
   alone), as image to image trims its sigmas; the sampler noises the start latent to the first
   sigma as it does for an image. One `generate` of the same clip (`init_video`) gives the same
-  frames as the staged run. Not staged yet: S2V and the audio models, LTX/MiniMax (audio and hires
-  latent upscale in the same call) and a latent upscale; the helper says so (`input_invalid`).
+  frames as the staged run. MiniMax H3 video is staged too (#1143): its latent packs the sound in with the
+  picture, so the sample's latent file also carries the `audio_scale` the decode unpacks it with (a file without it is
+  refused), and `decode` writes a second output, `audio.wav` (32-bit float WAV, the engine's channels and rate; over HTTP
+  its format is `wav`), when the clip has sound. H3 follows a reference video, not a redrawn one: encode and sample take the
+  job inputs `ref_video` (YUV4MPEG2) and optionally `ref_video_audio` (WAV) and send them as the engine's `ref_videos`; a
+  start latent or `init_video` is refused (`input_invalid`). Not staged yet: S2V, LTX (audio) and a latent upscale
+  (hires); the helper says so (`input_invalid`).
   A video latent split across machines (text encoder and VAE decode on a GB10, the sampling loop on
   a discrete card, or two clips at once on two hosts) uses the paired-host transport as it is.
 

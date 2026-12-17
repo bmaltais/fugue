@@ -27,8 +27,8 @@ if(NOT FUGUE_HELPER_BACKEND MATCHES "^(cuda|vulkan|cpu)$")
 endif()
 
 # A commit on the fork's `fugue` branch (upstream 1f84309 merged in, plus Fugue's commits).
-set(sdcpp_commit 6cfe31b7c61a3cfa49c0c8108bd760b9599d9f49)
-set(sdcpp_sha256 ad5249cdac9fadeef66394423780a09cc3500f513b82ae50efeb7bef1736f6d0)
+set(sdcpp_commit c1e5870720f9442068d72f928652ac662d35e03c)
+set(sdcpp_sha256 bb0e64acd7370bdd485a2629e09540bcaeaad43c4b552da8a1dd861ddc4b3015)
 set(ggml_commit 5db9ef67837ac4595b7d1470ef8070bf6c69b0f3)
 set(ggml_sha256 9b750f9b93c1ff1e56f5d0d02a96d6800f8508601e53404b30d16f99e1b0f9f2)
 set(cutlass_commit ad7b2f5e84fcfa124cb02b91d5bd26d238c0459e)
@@ -197,6 +197,12 @@ target_link_libraries(fugue-helper-upload-test PRIVATE Threads::Threads)
 target_link_libraries(fugue-helper-upload-test PRIVATE fugue_helper_tls)
 target_compile_options(fugue-helper-upload-test PRIVATE -Wall -Wextra)
 add_test(NAME upload COMMAND fugue-helper-upload-test)
+
+# The plain media files (src/media_file.h): a YUV4MPEG2 clip and a WAV, written and read back. No engine: not built by default.
+add_executable(fugue-helper-media-file-test EXCLUDE_FROM_ALL test/media_file_test.cpp src/media_file.h)
+target_include_directories(fugue-helper-media-file-test PRIVATE src)
+target_compile_options(fugue-helper-media-file-test PRIVATE -Wall -Wextra)
+add_test(NAME media-file COMMAND fugue-helper-media-file-test)
 
 # The rules of linked jobs (src/job_refs.h): which input names another job's output, what a consumer reads or fails with, and which jobs wait
 # on which. No engine, no network: not built by default.

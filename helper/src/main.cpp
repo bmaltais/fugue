@@ -70,6 +70,11 @@
 // params.strength (the part redrawn, as for an image), and a generate takes the clip itself as
 // "init_video": the pixels are the same as the staged run.
 //
+// MiniMax-H3 follows a reference video: "ref_video" (a YUV4MPEG2 clip) and optionally "ref_video_audio" (its soundtrack, a WAV) on
+// encode, sample and generate, as the engine's `ref_videos` option. A clip with sound (H3's) decodes to a second file, "audio" (a
+// 32-bit float WAV), beside "video"; it is left out when the clip has none. The sample's latent file carries the audio scale the
+// decode needs, so a decode takes the latent alone.
+//
 // A "mask" (sample, generate; image models only, else input_invalid) is a PNG read with one channel
 // at the request's width and height (white is redrawn), checked before any model loads. The library
 // rounds it to 0 or 1. Its start picture depends on the model, by sd_get_model_version_name: an
@@ -167,6 +172,7 @@
 #include "engine_error.h"
 #include "fetch.h"
 #include "job_refs.h"
+#include "media_file.h"
 #include "model_pick.h"
 #include "model_upload.h"
 #include "onnx_stage.h"
@@ -312,79 +318,57 @@ void saveVideo(const sd_video_t &video, const std::string &path) {
     const int64_t w = sd_tensor_dim(frames, 1), h = sd_tensor_dim(frames, 2), count = sd_tensor_dim(frames, 3);
     if (w <= 0 || h <= 0 || count <= 0)
         fail("helper_failed", "the library returned an empty video");
-    const auto *pixels = static_cast<const unsigned char *>(sd_tensor_data(frames));
-    FILE *out = std::fopen(path.c_str(), "wb");
-    if (!out)
-        fail("helper_failed", "cannot write " + path);
-    const int fps = video.fps > 0 ? video.fps : 16;
-    std::fprintf(out, "YUV4MPEG2 W%lld H%lld F%d:1 Ip A1:1 C420jpeg\n", static_cast<long long>(w), static_cast<long long>(h), fps);
-    const int64_t cw = (w + 1) / 2, ch = (h + 1) / 2;
-    std::vector<unsigned char> y(static_cast<size_t>(w * h)), u(static_cast<size_t>(cw * ch)), v(static_cast<size_t>(cw * ch));
-    bool ok = true;
-    for (int64_t f = 0; f < count && ok; ++f) {
-        const unsigned char *frame = pixels + static_cast<size_t>(f * w * h * 3);
-        for (int64_t j = 0; j < ch; ++j)
-            for (int64_t i = 0; i < cw; ++i) {
-                int su = 0, sv = 0, n = 0; // the chroma of a 2x2 block, averaged
-                for (int64_t dj = 0; dj < 2; ++dj)
-                    for (int64_t di = 0; di < 2; ++di) {
-                        const int64_t jj = std::min(h - 1, 2 * j + dj), ii = std::min(w - 1, 2 * i + di);
-                        const unsigned char *p = frame + (jj * w + ii) * 3;
-                        const float r = p[0], g = p[1], b = p[2];
-                        y[static_cast<size_t>(jj * w + ii)] = static_cast<unsigned char>(std::lround(0.299f * r + 0.587f * g + 0.114f * b));
-                        su += static_cast<int>(std::lround(128 - 0.168736f * r - 0.331264f * g + 0.5f * b));
-                        sv += static_cast<int>(std::lround(128 + 0.5f * r - 0.418688f * g - 0.081312f * b));
-                        ++n;
-                    }
-                u[static_cast<size_t>(j * cw + i)] = static_cast<unsigned char>(std::clamp((su + n / 2) / n, 0, 255));
-                v[static_cast<size_t>(j * cw + i)] = static_cast<unsigned char>(std::clamp((sv + n / 2) / n, 0, 255));
-            }
-        ok = std::fputs("FRAME\n", out) >= 0 && std::fwrite(y.data(), 1, y.size(), out) == y.size() &&
-             std::fwrite(u.data(), 1, u.size(), out) == u.size() && std::fwrite(v.data(), 1, v.size(), out) == v.size();
-    }
-    ok = (std::fclose(out) == 0) && ok;
-    if (!ok)
-        fail("helper_failed", "cannot write " + path);
+    if (const std::string why = fugue_helper::writeY4m(path, static_cast<const unsigned char *>(sd_tensor_data(frames)), w, h, count, video.fps); !why.empty())
+        fail("helper_failed", why);
 }
 
-// The size, rate and frame count of a YUV4MPEG2 file (4:2:0), from its header and its length.
-struct Y4m {
-    int width = 0, height = 0, fps = 0, frames = 0;
-};
+// A decoded sound as a 32-bit float WAV (the library's F32 [channels, samples]).
+void saveAudio(const sd_audio_t &audio, const std::string &path) {
+    const sd_tensor_t *samples = audio.data;
+    if (!samples || sd_tensor_type(samples) != SD_TENSOR_F32 || sd_tensor_rank(samples) != 2)
+        fail("helper_failed", "the library returned a sound of an unexpected shape");
+    if (const std::string why = fugue_helper::writeWav(path, static_cast<const float *>(sd_tensor_data(samples)), static_cast<int>(sd_tensor_dim(samples, 0)),
+                                                       static_cast<size_t>(sd_tensor_dim(samples, 1)), audio.sample_rate);
+        !why.empty())
+        fail("helper_failed", why);
+}
+
+// A YUV4MPEG2 file's size, rate and frame count.
+using Y4m = fugue_helper::Y4mInfo;
 
 Y4m readY4mHeader(const std::string &path) {
-    std::ifstream in(path, std::ios::binary);
-    std::string line;
-    if (!in || !std::getline(in, line) || line.rfind("YUV4MPEG2", 0) != 0)
-        fail("input_invalid", path + " is not a YUV4MPEG2 video");
     Y4m clip;
-    int num = 0, den = 1;
-    bool is420 = true;
-    std::istringstream fields(line);
-    std::string field;
-    fields >> field;
-    while (fields >> field) {
-        if (field[0] == 'W')
-            clip.width = std::atoi(field.c_str() + 1);
-        else if (field[0] == 'H')
-            clip.height = std::atoi(field.c_str() + 1);
-        else if (field[0] == 'F')
-            std::sscanf(field.c_str() + 1, "%d:%d", &num, &den);
-        else if (field[0] == 'C')
-            is420 = field.compare(1, 3, "420") == 0;
-    }
-    if (!is420 || clip.width <= 0 || clip.height <= 0)
-        fail("input_invalid", "a video must be YUV4MPEG2 4:2:0 with a size: " + path);
-    clip.fps = std::max(1, den > 0 ? static_cast<int>(std::lround(double(num) / den)) : 16);
-    std::error_code ignored;
-    const auto total = static_cast<long long>(std::filesystem::file_size(path, ignored));
-    const long long chroma = static_cast<long long>((clip.width + 1) / 2) * ((clip.height + 1) / 2);
-    const long long frame = 6 + static_cast<long long>(clip.width) * clip.height + 2 * chroma; // "FRAME\n" and the planes
-    clip.frames = static_cast<int>((total - static_cast<long long>(line.size()) - 1) / frame);
-    if (clip.frames <= 0)
-        fail("input_invalid", "the video has no frames: " + path);
+    if (const std::string why = fugue_helper::y4mInfo(path, clip); !why.empty())
+        fail("input_invalid", why);
     return clip;
 }
+
+// The reference video of a request ("ref_video", a YUV4MPEG2 clip, and its soundtrack "ref_video_audio", a WAV) as the engine's
+// `ref_videos` option (MiniMax-H3 follows it). The tensors stay owned here until the call that reads them has returned.
+struct ReferenceVideo {
+    std::vector<Tensor> owned;
+    void set(sd_opt_t *options, const std::string &clipPath, const std::string &soundPath) {
+        fugue_helper::Y4mVideo clip;
+        if (const std::string why = fugue_helper::readY4m(clipPath, clip); !why.empty())
+            fail("input_invalid", why);
+        const int64_t shape[4] = {3, clip.info.width, clip.info.height, clip.info.frames};
+        owned.emplace_back(sd_tensor_create(SD_TENSOR_U8, 4, shape, clip.rgb.data(), clip.rgb.size()));
+        sd_video_t video{owned.back().get(), clip.info.fps, {0, nullptr}};
+        if (!owned.back())
+            fail("helper_failed", "cannot make a tensor of " + clipPath + ": " + lastError());
+        if (!soundPath.empty()) {
+            fugue_helper::Wav wav;
+            if (const std::string why = fugue_helper::readWav(soundPath, wav); !why.empty())
+                fail("input_invalid", why);
+            const int64_t soundShape[2] = {wav.channels, static_cast<int64_t>(wav.frames())};
+            owned.emplace_back(sd_tensor_create(SD_TENSOR_F32, 2, soundShape, wav.samples.data(), wav.samples.size() * sizeof(float)));
+            if (!owned.back())
+                fail("helper_failed", "cannot make a tensor of " + soundPath + ": " + lastError());
+            video.audio = {wav.rate, owned.back().get()};
+        }
+        check(sd_opt_set_videos(options, "ref_videos", &video, 1), "ref_videos");
+    }
+};
 
 bool isImage(const json &v) { return v.is_object() && v.contains("image") && v["image"].is_string(); }
 
@@ -1061,6 +1045,16 @@ json run(const json &request, Contexts &contexts, const Hooks &hooks = {}) {
         check(sd_opt_set_int(options.get(), "fps", clip.fps), "fps");
     }
 
+    // A reference video (MiniMax-H3's reference to video): encode and sample read the clip, so each is given it; so is a generate.
+    ReferenceVideo reference;
+    if (request.contains("ref_video") || request.contains("ref_video_audio")) {
+        if (!video || (op != "encode" && op != "sample" && op != "generate"))
+            fail("input_invalid", "\"ref_video\" is the clip a video model's encode, sample or generate follows");
+        if (!request.contains("ref_video"))
+            fail("input_invalid", "\"ref_video_audio\" is the sound of a \"ref_video\"");
+        reference.set(options.get(), required(request, "ref_video"), request.value("ref_video_audio", ""));
+    }
+
     // A mask: the start picture, or the start latent, by the model (see the header).
     const bool inpaint = mask && isInpaintVersion(sd_get_model_version_name(ctx));
     if (mask) {
@@ -1085,6 +1079,7 @@ json run(const json &request, Contexts &contexts, const Hooks &hooks = {}) {
         check(sd_opt_set_string(options.get(), key, path.c_str()), key);
     };
     std::string imageOut, videoOut;
+    const std::string audioOut = video ? request.value("audio", "") : "";
     if (op == "encode") {
         const std::string cond = required(request, "conditioning");
         setPath("fugue.cond_out", cond);
@@ -1144,6 +1139,12 @@ json run(const json &request, Contexts &contexts, const Hooks &hooks = {}) {
             fail("helper_failed", "no video was made: " + lastError());
         saveVideo(*clip, videoOut);
         outputs.push_back({{"video", videoOut}});
+        // The sound of a clip that has one (MiniMax-H3), beside it.
+        const sd_audio_t *sound = sd_result_get_audio(result);
+        if (!audioOut.empty() && sound && sound->data) {
+            saveAudio(*sound, audioOut);
+            outputs.push_back({{"audio", audioOut}});
+        }
     }
     if (!imageOut.empty()) {
         const size_t count = sd_result_get_image_count(result);
@@ -1166,7 +1167,7 @@ std::string outputFormat(const std::string &name) {
         for (const fugue_ops::OutputType &output : spec->outputs)
             if (name == output.name)
                 return output.format;
-    return name == "image" ? "png" : name == "video" ? "y4m" : name;
+    return name == "image" ? "png" : name == "video" ? "y4m" : name == "audio" ? "wav" : name;
 }
 
 json errorJson(const std::string &code, const std::string &message) {
@@ -2787,7 +2788,7 @@ private:
         params.erase("context");
         request["params"] = params;
         const json inputs = message.value("inputs", json::object());
-        for (const char *name : {"conditioning", "latent", "init_latent", "image", "mask", "frames", "video"})
+        for (const char *name : {"conditioning", "latent", "init_latent", "image", "mask", "frames", "video", "ref_video", "ref_video_audio"})
             if (inputs.contains(name) && inputs[name].is_object() && inputs[name].contains("path"))
                 request[name] = inputs[name]["path"];
         const std::filesystem::path dir = message.value("output_dir", "");
@@ -2808,6 +2809,7 @@ private:
         else {
             request["image"] = (dir / "image.png").string(); // a video model writes the video instead
             request["video"] = (dir / "video.y4m").string();
+            request["audio"] = (dir / "audio.wav").string(); // written only when the clip has sound
         }
 
         // A frame of the sampling for Fugue's card: sent on the line (stdio), or counted in the status and fetched from
