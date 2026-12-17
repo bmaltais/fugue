@@ -10,6 +10,7 @@
 #include "engine/compiler.h"
 #include "engine/file_hashes.h"
 #include "engine/group_library.h"
+#include "engine/host_fetch.h"
 #include "engine/list_map.h"
 #include "engine/model_download.h"
 #include "engine/model_family.h"
@@ -1614,7 +1615,14 @@ QVariantList WidgetEdit::models(const QString &node, const QString &input, const
     const bool placed = !places.disk.isEmpty() || !places.host.isEmpty(); // a host has files of the type: the rows say where
     const QString runs = placed ? runPlace(node, input) : QString();
     const QString runsHost = runs.startsWith(QLatin1String("host:")) ? runs.mid(5) : QString();
-    QVariantList list;
+    // Narrowed to the host the node runs on, and that host takes uploads (its kept list says so): this computer's files of the type that it
+    // lacks are offered after its own, as the run sends them (#756, #1148).
+    const HostPlace *uploadsTo = nullptr;
+    if (!runsHost.isEmpty() && place == runs)
+        for (const HostPlace &host : places.hosts)
+            if (host.name == runsHost && host.uploads)
+                uploadsTo = &host;
+    QVariantList list, uploaded;
     const QList<Model> served = m_models.value(key), disk = m_diskModels.value(key), host = m_hostModels.value(key);
     for (qsizetype i = 0; i < served.size() + disk.size() + host.size(); ++i) {
         const bool isDisk = i >= served.size() && i < served.size() + disk.size();
@@ -1623,10 +1631,14 @@ QVariantList WidgetEdit::models(const QString &node, const QString &input, const
         QVariantMap entry = modelRow(model, type, marks);
         if (placed && (isDisk || isHost)) {
             const QList<ModelAt> at = isDisk ? places.disk.value(i - served.size()) : places.host.value(i - served.size() - disk.size());
-            if (!atPlace(isDisk, at, place))
+            const bool sent = isDisk && uploadsTo && !atPlace(true, at, place) && uploadsTo->takesUpload(model.size) && hostTakesFile(model.name);
+            if (!sent && !atPlace(isDisk, at, place))
                 continue;
             entry.insert("where", placesLine(at));
-            if (!atPlace(isDisk, at, runs))
+            if (sent) {
+                entry.insert("notAt", tr("Uploaded to %1 when run").arg(sandbox::printable(runsHost))); // the picked handle is this computer's: the run offers the upload
+                entry.insert("uploadTo", runsHost);
+            } else if (!atPlace(isDisk, at, runs))
                 entry.insert("notAt", runsHost.isEmpty() ? tr("Not on this computer") : tr("Not on %1").arg(sandbox::printable(runsHost)));
             if (isHost && !runsHost.isEmpty() && atPlace(false, at, runs))
                 entry.insert("host", runsHost); // picked on the host the node runs on
@@ -1637,8 +1649,9 @@ QVariantList WidgetEdit::models(const QString &node, const QString &input, const
                 if (!fit->why.isEmpty())
                     entry.insert("fitNote", fit->why);
             }
-        list.append(entry);
+        (entry.contains("uploadTo") ? uploaded : list).append(entry);
     }
+    list += uploaded;
     keepCollidingExtensions(list);
     for (const CatalogModel &model : m_catalogMissing.value(key))
         list.append(catalogRow(model));

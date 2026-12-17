@@ -83,6 +83,8 @@ struct HostModelList {
     bool uploadModels = false;    // the cache also takes a model Fugue sends (`upload_*` with "kind": "model", #756)
 
     bool known() const { return fetchedAt.isValid(); }
+    // Whether its helper's last list says it takes a model sent from this computer (#756), with room for `size` bytes when it says how much.
+    bool takesUpload(qint64 size) const { return supported && known() && uploadModels && (fetchFreeBytes < 0 || fetchFreeBytes >= size); }
     // The file of this content ("sha256:<hex>" as a handle has it, or bare hex), or null.
     const HostModel *byHash(const QString &hash) const;
     // How the list has the file `handle` names (#814). `size` is the size the workflow records for it (-1: not known); a handle with no hash

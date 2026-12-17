@@ -66,7 +66,10 @@ struct HostPlace {
     PlaceKind kind = PlaceKind::Helper;
     bool off = false;         // the last refresh failed, or the host is not up: the list is the last one, shown dimmed and dated
     QDateTime fetchedAt;      // when the list was read from the host
+    bool uploads = false;     // its list says its cache takes a model sent from this computer (#756, #1148), and it is up
+    qint64 freeBytes = -1;    // the room it says is left for one; -1 unknown
     QList<PlaceFile> files;
+    bool takesUpload(qint64 size) const { return uploads && (freeBytes < 0 || freeBytes >= size); }
 };
 
 // Where one model is.

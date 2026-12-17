@@ -170,6 +170,15 @@ Drafts from the 2026-11-20 pass that the rules above already answered. A window 
 - Rules met: Floor (chips 28px, as the library's), Keys (Tab from the search reaches the chips, Left and Right move between them, Space or Enter chooses and the focus stays on the chip, Down goes to the list), Components (`KitChip`, `WidgetMenu`), Words (the library's chip words), Right-to-left (Left and Right follow the layout direction).
 - Taken without the owner: the default with Run on This computer is the This computer chip, not All (medium: the spec's "opens on where the node runs" holds everywhere, and All is one press); the mark is in the detail, not a dimmed row (high: a dimmed row reads as advised against, and the file may be the person's intent).
 
+### 2026-12-17 Model picker: this computer's files a host would take by upload (#1148; details decided by the coordinator, medium-high, the owner's to overturn)
+
+- Control: the model menu of a model input (`src/canvas/widgets/InputWidget.qml` `modelRows`, `notAtText`); the rows come from `WidgetEdit::models(node, input, place)`, which decides.
+- Old: narrowed to the host the node runs on, the menu hid this computer's files of the type that the host lacks, so a local LoRA could not be found when the workflow ran on an SSH host, though the run uploads it (#756).
+- New: on the chip of the host the node runs on, when its kept list says it takes uploads and has room, this computer's files it lacks follow its own under a heading "This computer", each reading "Uploaded to gx10 when run" first in its detail (where "Not on gx10" reads under All and This computer). A host without uploads, a file type it refuses or a file too big for its room: hidden as before. No new control.
+- Why: the file is usable there, since the run sends it, and the owner could not find it.
+- Rules met: Words (sentence case, the detail's first words as "Not on"), States (the detail says what will happen; nothing is dimmed, as #848).
+- Taken without the owner: the chip counts do not include these rows (medium: a count is the place's own files).
+
 ### 2026-12-07 Video Frame: Use this frame (owner's request: stop at the node, pick the frame, go on; details decided by the agent, the owner's to overturn)
 
 - Control: the node's Continue row (`NodeAction.qml`, `nodeAction`, chip `continueButton`) on a Video Frame whose `mode` is Pick by hand and that the run ended at; `CanvasRuns` gives it the text "Step to the frame" and the label "Use this frame".

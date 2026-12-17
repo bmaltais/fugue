@@ -939,6 +939,78 @@ private slots:
         QVERIFY(!rows({}).value("here-only.gguf").contains("notAt"));
     }
 
+    // #1148: narrowed to the host the node runs on, this computer's files that the host lacks are offered after its own when its kept list says
+    // it takes uploads (with room, and a file type it takes); a host without them keeps the narrowing.
+    void aHostThatTakesUploadsOffersThisComputersFilesItLacks() {
+        QTemporaryDir kept, models;
+        QVERIFY(test::writeFixtureFile(models.filePath("diffusion_models/here-only.gguf"), "x"));
+        QVERIFY(test::writeFixtureFile(models.filePath("diffusion_models/shared.gguf"), "y"));
+        QVERIFY(test::writeFixtureFile(models.filePath("diffusion_models/pickle.ckpt"), "z")); // a type no host takes
+        ProviderInstance gx10;
+        gx10.name = QStringLiteral("gx10");
+        gx10.type = QStringLiteral("fugue-helper");
+        gx10.address = QStringLiteral("http://gx10.example:8787");
+        const auto narrowedRows = [&](const QJsonObject &fetch, const QString &place) {
+            fugue::test::FakeHttpServer host;
+            [&] { QVERIFY(host.listen()); }();
+            const QJsonObject reply{{"models", QJsonArray{QJsonObject{{"name", "diffusion_models/shared.gguf"}, {"size", 1.0}, {"sha256", QJsonValue()}, {"folder", "diffusion_models"}},
+                                                           QJsonObject{{"name", "diffusion_models/there-only.gguf"}, {"size", 9.0}, {"sha256", QJsonValue()}, {"folder", "diffusion_models"}}}},
+                                    {"hashing", 0},
+                                    {"fetch", fetch}};
+            host.on("POST", "/fugue/v1/models", [&](const fugue::test::HttpRequest &) {
+                return fugue::test::HttpResponse{200, QJsonDocument(reply).toJson(QJsonDocument::Compact)};
+            });
+            HostModelCache cache(kept.filePath("lists-" + QString::number(QRandomGenerator::global()->generate())));
+            const auto reach = [&host](const ProviderInstance &paired) {
+                ProviderInstance atTheFake = paired;
+                atTheFake.address = QString::fromLatin1(host.origin());
+                return createProvider(atTheFake);
+            };
+            bool fetched = false;
+            cache.refresh(gx10, false, {}, [&fetched](const HostModelList &) { fetched = true; }, reach);
+            [&] { QTRY_VERIFY_WITH_TIMEOUT(fetched, 5000); }();
+            Fixture f;
+            f.canvas.setDocument(document(R"({
+              "fugue": 1,
+              "graph": {"nodes": {
+                "load": {"type": "fugue/load-models", "version": "1.4.0", "inputs": {}},
+                "sample": {"type": "fugue/sampler", "version": "1.5.0", "inputs": {"model": {"from": "load.model"}}}
+              }},
+              "layout": {"nodes": {"load": {"pos": [0, 0]}, "sample": {"pos": [400, 0]}}}
+            })"));
+            f.edits.setModelRoots({models.path()});
+            f.edits.setModelSource([](const QString &, const QStringList &, std::function<void(QList<WidgetEdit::Model>)> done) { done({}); });
+            f.edits.setHostModels([gx10] { return QList<ProviderInstance>{gx10}; }, &cache, reach);
+            f.edits.setRunTarget([](const QStringList &) { return QStringLiteral("gx10"); });
+            f.edits.requestModels("load", "diffusion_model");
+            QStringList names; // in the menu's order
+            QVariantMap byName;
+            for (const QVariant &each : f.edits.models("load", "diffusion_model", place))
+                if (!each.toMap().value("catalog").toBool()) {
+                    names << each.toMap().value("name").toString();
+                    byName.insert(names.last(), each.toMap());
+                }
+            return std::make_pair(names, byName);
+        };
+        const QString narrowed = QStringLiteral("host:gx10");
+
+        // Takes uploads: the file it lacks follows its own, saying it is uploaded, and the file it has is listed once.
+        const auto [names, rows] = narrowedRows(QJsonObject{{"enabled", true}, {"upload", true}, {"free_bytes", 1e9}}, narrowed);
+        QCOMPARE(names, (QStringList{"shared.gguf", "there-only.gguf", "here-only.gguf"}));
+        QCOMPARE(rows.value("here-only.gguf").toMap().value("notAt").toString(), QStringLiteral("Uploaded to gx10 when run"));
+        QCOMPARE(rows.value("here-only.gguf").toMap().value("uploadTo").toString(), QStringLiteral("gx10"));
+        QVERIFY(rows.value("here-only.gguf").toMap().contains("path")); // the local handle, as a pick under This computer stores it
+        QVERIFY(!rows.value("shared.gguf").toMap().contains("notAt"));
+        QVERIFY(!rows.value("shared.gguf").toMap().contains("uploadTo"));
+
+        // The chips and the other places are as they were.
+        QCOMPARE(narrowedRows(QJsonObject{{"upload", true}}, QStringLiteral("computer")).first.size(), 3);
+        QVERIFY(!narrowedRows(QJsonObject{{"upload", true}}, QString()).second.value("here-only.gguf").toMap().contains("uploadTo"));
+        // Without uploads, or without room for the file: today's narrowing.
+        QCOMPARE(narrowedRows(QJsonObject{{"enabled", true}}, narrowed).first, (QStringList{"shared.gguf", "there-only.gguf"}));
+        QCOMPARE(narrowedRows(QJsonObject{{"upload", true}, {"free_bytes", 0}}, narrowed).first, (QStringList{"shared.gguf", "there-only.gguf"}));
+    }
+
     void theModelPickerListsModelsOfTheInputsType() {
         Fixture f;
         QString askedFor;

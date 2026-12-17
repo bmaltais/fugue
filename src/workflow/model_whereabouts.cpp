@@ -293,6 +293,8 @@ HostPlace hostPlaceOf(const ProviderInstance &instance, const HostModelList &lis
     place.kind = instance.type == QLatin1String("ssh") ? PlaceKind::Ssh : instance.type == QLatin1String("runpod") ? PlaceKind::RunPod : PlaceKind::Helper;
     place.fetchedAt = list.fetchedAt;
     place.off = notUp || !list.error.isEmpty();
+    place.uploads = !place.off && list.takesUpload(0);
+    place.freeBytes = list.fetchFreeBytes;
     if (!list.supported)
         return place;
     place.files.reserve(list.models.size());
