@@ -739,7 +739,7 @@ UploadOfferFn uploadOfferFunction(const HostModelCache &cache) {
             if (instance.name != host)
                 continue;
             const HostModelList list = cache.cached(instance);
-            if (!list.supported || !list.known() || !list.uploadModels || (list.fetchFreeBytes >= 0 && list.fetchFreeBytes < size))
+            if (!list.takesUpload(size))
                 return offer;
             offer.ok = true;
             offer.persists = instance.type == QLatin1String("runpod") ? (RunPodSettings::fromInstance(instance).volumeId.isEmpty() ? 0 : 1) : 1;

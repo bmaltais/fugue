@@ -598,13 +598,15 @@ Rectangle {
         const isOther = m => m.path !== undefined && (anyFits ? m.fits !== true : m.fits === false)
         listed = listed.filter(m => !isOther(m)).concat(listed.filter(isOther))
         // The files of a paired host (#735) come below the local ones, each family's under "On <host>".
-        listed = listed.filter(m => m.remote !== true).concat(listed.filter(m => m.remote === true))
+        // Then this computer's files the host would take by upload (#1148): last, under their own heading.
+        listed = listed.filter(m => m.remote !== true && m.uploadTo === undefined).concat(listed.filter(m => m.remote === true),
+                                                                                           listed.filter(m => m.uploadTo !== undefined))
         // The rows are made one model at a time by modelRows(), its `m` and `state` plain var: qmllint takes ~20 s
         // over this loop with `m` inferred from the list's type (2026-11-25).
         const state = { group: null, other: false, fitsShown: false, currentMarked: false,
                         anyFits: anyFits, fitsFor: fitsFor, current: current, currentHash: currentHash }
         for (const m of listed)
-            modelRows(entries, m, state, isOther(m))
+            modelRows(entries, m, state, isOther(m) && m.uploadTo === undefined)
         if (downloadable.length > 0)
             entries.push({ text: qsTr("Download"), heading: true, enabled: false })
         // The row says the size; the note, what it is and its license; a filter also reads `keywords`.
@@ -633,9 +635,10 @@ Rectangle {
             state.group = m.folder // one heading for them all
             entries.push({ text: qsTr("Fits %1").arg(state.fitsFor), heading: true, enabled: false })
         }
-        const heading = m.remote === true ? qsTr("On %1").arg(m.host) : m.path !== undefined ? (m.family ? m.family : m.folder) : m.provider
-        // A paired host's files always have their own "On <host>" heading, whatever "Other" or "Fits" came before (#735).
-        if (heading !== state.group && (m.remote === true || (!state.other && !(state.anyFits && m.fits === true)))) {
+        const uploaded = m.uploadTo !== undefined
+        const heading = m.remote === true ? qsTr("On %1").arg(m.host) : uploaded ? qsTr("This computer") : m.path !== undefined ? (m.family ? m.family : m.folder) : m.provider
+        // A paired host's files always have their own "On <host>" heading, whatever "Other" or "Fits" came before (#735), and so do the files uploaded to it (#1148).
+        if (heading !== state.group && (m.remote === true || uploaded || (!state.other && !(state.anyFits && m.fits === true)))) {
             state.group = heading
             entries.push({ text: heading, heading: true, enabled: false })
         }
