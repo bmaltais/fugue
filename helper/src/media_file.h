@@ -176,7 +176,7 @@ inline std::string readWav(const std::string &path, Wav &wav) {
                 format = wav_detail::le16(b + body + 24); // WAVE_FORMAT_EXTENSIBLE: the sub-format's first two bytes
         } else if (std::memcmp(b + at, "data", 4) == 0) {
             data = b + body;
-            dataSize = std::min(size, bytes.size() - body); // a streamed file may say 0 or more than it has
+            dataSize = std::min(size, bytes.size() - body); // a streamed file may say more than it has (ffmpeg writes 0xFFFFFFFF); one that says 0 has no samples
             break;
         }
         at = body + size + (size & 1);
