@@ -740,18 +740,32 @@ Result<int> cutClip(const NodeContext &context, const QString &source, QSize siz
     return clip->frames;
 }
 
-// A picture Text Encode carries to a clip: its input, what an error calls it and the file it is fitted to.
-struct ClipPicture {
-    const char *input;
+// What a conditioning carries to a clip, besides its references: the first frame, the last frame and the reference video (Text Encode
+// puts them in its descriptor), with the clip they were made for. Each must still be the file Text Encode had.
+struct CarriedInputs {
+    MediaHandle firstFrame, lastFrame, referenceVideo; // a handle without a file: not carried
+    LatentMeta clip;
+    bool present = false; // a clip is carried (a video Clip was linked), with or without files
+};
+
+// The one list of those three: the input's name (also its key in the conditioning), what an error calls it, the file a picture is fitted
+// to (none for a video) and where the carried inputs hold it.
+struct ClipInput {
+    const char *name;
     const char *label;
     const char *file;
+    MediaHandle CarriedInputs::*into;
 };
-constexpr ClipPicture kFirstFrame{"first_frame", "first frame", "first-frame.png"};
-constexpr ClipPicture kLastFrame{"last_frame", "last frame", "last-frame.png"};
+constexpr ClipInput kClipInputs[] = {{"first_frame", "first frame", "first-frame.png", &CarriedInputs::firstFrame},
+                                     {"last_frame", "last frame", "last-frame.png", &CarriedInputs::lastFrame},
+                                     {"reference_video", "reference video", nullptr, &CarriedInputs::referenceVideo}};
+constexpr const ClipInput &kFirstFrame = kClipInputs[0];
+constexpr const ClipInput &kLastFrame = kClipInputs[1];
+constexpr const ClipInput &kReferenceVideo = kClipInputs[2];
 
 // `frame` scaled to cover the clip's size and cut from the middle, as the PNG the helper reads (the first frame as its job
 // input "image", the last as the param "end_image": Generate Video makes them the same way). `input` is where an error is said.
-Result<QString> framePicture(const ClipPicture &which, const MediaHandle &frame, const LatentMeta &clip, const QString &workDir,
+Result<QString> framePicture(const ClipInput &which, const MediaHandle &frame, const LatentMeta &clip, const QString &workDir,
                              const QString &input) {
     if (frame.width() <= 0 || frame.height() <= 0)
         return makeInputError(QStringLiteral("media_unreadable"), input, QStringLiteral("The %1 has no size.").arg(QLatin1String(which.label)));
@@ -795,6 +809,10 @@ Result<ReferenceFiles> referenceFiles(const NodeContext &context, const MediaHan
         return makeInputError(QStringLiteral("file_not_found"), input, QStringLiteral("The reference video file is gone: %1.").arg(source->path()),
                               QStringLiteral("Run the node that makes it again."));
     ReferenceFiles files{QDir(context.workDir).filePath(QStringLiteral("ref.y4m")), {}};
+    if (clip.frames < kReferenceMinFrames) // a clip this short cannot hold the video's frames: the clip is at fault, not the video
+        return makeInputError(QStringLiteral("input_invalid"), QStringLiteral("clip"),
+                              QStringLiteral("The clip has %1 frames; a reference video needs a clip of at least %2.").arg(clip.frames).arg(kReferenceMinFrames),
+                              QStringLiteral("Make the Empty Video Latent longer."));
     const int wanted = std::min(clip.frames, kReferenceMaxFrames);
     const Result<int> made = cutClip(context, source->path(), referenceSizeOfVideo(source->width(), source->height()), kReferenceFps, wanted, files.video);
     if (!made)
@@ -817,33 +835,26 @@ Result<ReferenceFiles> referenceFiles(const NodeContext &context, const MediaHan
     return files;
 }
 
-// What a conditioning carries to a clip, besides its references: the first frame, the last frame and the reference video (Text Encode
-// puts them in its descriptor), with the clip they were made for. Each must still be the file Text Encode had.
-struct CarriedInputs {
-    MediaHandle firstFrame, lastFrame, referenceVideo; // a handle without a file: not carried
-    LatentMeta clip;
-    bool present = false;
-};
 Result<CarriedInputs> carriedInputsOf(const Value &conditioning, FileHashes &hashes) {
     const QJsonObject meta = conditioning.json().toObject().value(QStringLiteral("meta")).toObject();
     CarriedInputs carried;
-    for (const auto &[key, label, into] : {std::tuple<const char *, const char *, MediaHandle *>{"first_frame", "first frame", &carried.firstFrame},
-                                           {"last_frame", "last frame", &carried.lastFrame},
-                                           {"reference_video", "reference video", &carried.referenceVideo}}) {
-        if (!meta.contains(QLatin1String(key)))
+    for (const ClipInput &input : kClipInputs) {
+        if (!meta.contains(QLatin1String(input.name)))
             continue;
-        const Result<MediaHandle> handle = MediaHandle::fromJson(meta.value(QLatin1String(key)).toObject());
+        const Result<MediaHandle> handle = MediaHandle::fromJson(meta.value(QLatin1String(input.name)).toObject());
         if (!handle)
             return handle.errors();
         if (hashes.hash(handle->path()) != handle->hash())
             return makeInputError(QStringLiteral("file_not_found"), QStringLiteral("conditioning"),
-                                  QStringLiteral("The %1 %2 is gone or changed since Text Encode read it.").arg(QLatin1String(label), handle->path()),
+                                  QStringLiteral("The %1 %2 is gone or changed since Text Encode read it.").arg(QLatin1String(input.label), handle->path()),
                                   QStringLiteral("Run Text Encode again with the file as it is now."));
-        *into = handle.value();
+        carried.*(input.into) = handle.value();
         carried.present = true;
     }
-    if (carried.present)
+    if (meta.contains(QStringLiteral("clip"))) {
         carried.clip = clipOf(meta.value(QStringLiteral("clip")).toObject());
+        carried.present = true;
+    }
     return carried;
 }
 
@@ -854,19 +865,19 @@ Result<bool> addClipInputs(JobRequest &request, const NodeContext &context, cons
                            const QString &input = {}) {
     const auto where = [&](const char *own) { return input.isEmpty() ? QString::fromLatin1(own) : input; };
     if (carried.firstFrame.hasFile()) {
-        const Result<QString> file = framePicture(kFirstFrame, carried.firstFrame, clip, context.workDir, where(kFirstFrame.input));
+        const Result<QString> file = framePicture(kFirstFrame, carried.firstFrame, clip, context.workDir, where(kFirstFrame.name));
         if (!file)
             return file.errors();
         request.inputs.insert(QStringLiteral("image"), QJsonObject{{"path", file.value()}});
     }
     if (carried.lastFrame.hasFile()) {
-        const Result<QString> file = framePicture(kLastFrame, carried.lastFrame, clip, context.workDir, where(kLastFrame.input));
+        const Result<QString> file = framePicture(kLastFrame, carried.lastFrame, clip, context.workDir, where(kLastFrame.name));
         if (!file)
             return file.errors();
         request.params.insert(QStringLiteral("end_image"), QJsonObject{{"image", file.value()}});
     }
     if (carried.referenceVideo.hasFile()) {
-        const Result<ReferenceFiles> files = referenceFiles(context, carried.referenceVideo, clip, where("reference_video"));
+        const Result<ReferenceFiles> files = referenceFiles(context, carried.referenceVideo, clip, where(kReferenceVideo.name));
         if (!files)
             return files.errors();
         request.inputs.insert(QStringLiteral("ref_video"), QJsonObject{{"path", files->video}});
@@ -1317,10 +1328,23 @@ public:
         Errors found = checkMingReferences(context);
         found.append(checkQwenImage21References(context));
         found.append(checkPictureNames(context));
+        found.append(checkReferenceVideo(context));
         return found;
     }
 
 private:
+    // MiniMax-H3 follows a reference video or starts from frames, not both (the model's own rule): said before any run, on the video.
+    static Errors checkReferenceVideo(const NodeContext &context) {
+        const auto given = [&](const ClipInput &input) {
+            return context.linkedInputs.contains(QLatin1String(input.name)) || !context.input(QLatin1String(input.name)).isEmpty();
+        };
+        if (!given(kReferenceVideo) || !(given(kFirstFrame) || given(kLastFrame)))
+            return {};
+        return {makeInputError(QStringLiteral("input_invalid"), QLatin1String(kReferenceVideo.name),
+                               QStringLiteral("A reference video cannot go with a first or last frame."),
+                               QStringLiteral("Unlink the reference video, or the first and last frames."))};
+    }
+
     static Errors checkPictureNames(const NodeContext &context) {
         const QString references = QStringLiteral("references");
         const InputSpec *spec = context.type ? context.type->input(references) : nullptr;
@@ -1469,7 +1493,7 @@ public:
         // frame (Wan 2.2 I2V's c_concat), MiniMax-H3 reads the frames and the reference video. With Clip linked they are always sent, so
         // every stage of a generation takes the same options.
         const CarriedInputs carried = carriedFrom(context);
-        if (carried.present || LatentMeta::of(context.input(QStringLiteral("clip"))).isVideo()) {
+        if (carriesClip(context, carried)) {
             const Result<LatentMeta> clip = clipInput(context);
             if (!clip)
                 return clip.errors();
@@ -1485,17 +1509,16 @@ public:
 
     Result<Values> outputs(const NodeContext &context, const Selection &, const JobResult &result) override {
         QJsonObject descriptor;
-        // The frames and the reference video go on the conditioning with the clip they were made for, so the Sampler sends the same
-        // ones (Wan 2.2 TI2V starts its sampling from the first frame; MiniMax-H3 reads all three in the sample too).
-        if (const CarriedInputs carried = carriedFrom(context); carried.present) {
+        // The clip goes on the conditioning with the frames and the reference video made for it (when there are any), so the Sampler
+        // sends the same ones (Wan 2.2 TI2V starts its sampling from the first frame; MiniMax-H3 reads all three in the sample too) and
+        // refuses a latent of another size, length or rate, with or without them.
+        if (const CarriedInputs carried = carriedFrom(context); carriesClip(context, carried)) {
             const Result<LatentMeta> clip = clipInput(context);
             if (!clip)
                 return clip.errors();
-            for (const auto &[key, handle] : {std::pair<const char *, const MediaHandle &>{"first_frame", carried.firstFrame},
-                                              {"last_frame", carried.lastFrame},
-                                              {"reference_video", carried.referenceVideo}})
-                if (handle.hasFile())
-                    descriptor.insert(QLatin1String(key), handle.toJson());
+            for (const ClipInput &input : kClipInputs)
+                if ((carried.*(input.into)).hasFile())
+                    descriptor.insert(QLatin1String(input.name), (carried.*(input.into)).toJson());
             descriptor.insert(QStringLiteral("clip"), QJsonObject{{"width", clip->width}, {"height", clip->height},
                                                                    {"frames", clip->frames}, {"fps", clip->fps}});
         }
@@ -1521,14 +1544,17 @@ private:
     // The frames and the reference video this node was given.
     static CarriedInputs carriedFrom(const NodeContext &context) {
         CarriedInputs carried;
-        for (const auto &[name, into] : {std::pair<const char *, MediaHandle *>{"first_frame", &carried.firstFrame},
-                                         {"last_frame", &carried.lastFrame},
-                                         {"reference_video", &carried.referenceVideo}})
-            if (const Value value = context.input(QLatin1String(name)); !value.isEmpty()) {
-                *into = value.media();
+        for (const ClipInput &input : kClipInputs)
+            if (const Value value = context.input(QLatin1String(input.name)); !value.isEmpty()) {
+                carried.*(input.into) = value.media();
                 carried.present = true;
             }
         return carried;
+    }
+
+    // Whether the clip's size, length and rate go with this encode: with a file linked (the clip is then needed) or with a video Clip.
+    static bool carriesClip(const NodeContext &context, const CarriedInputs &carried) {
+        return carried.present || LatentMeta::of(context.input(QStringLiteral("clip"))).isVideo();
     }
 
     // The clip the frames and the reference video are for: an Empty Video Latent (or a sampled video one).
@@ -1690,7 +1716,7 @@ public:
             return carried.errors();
         if (carried->present && !sameClip(carried->clip, from))
             return makeInputError(QStringLiteral("node_failed"), QStringLiteral("latent"),
-                                  QStringLiteral("Text Encode made its frames and reference video for a clip of %1 x %2, %3 frames at %4 a second; this latent is %5 x %6, %7 frames at %8.")
+                                  QStringLiteral("Text Encode was given a clip of %1 x %2, %3 frames at %4 a second; this latent is %5 x %6, %7 frames at %8.")
                                       .arg(carried->clip.width).arg(carried->clip.height).arg(carried->clip.frames).arg(carried->clip.fps)
                                       .arg(from.width).arg(from.height).arg(from.frames).arg(from.fps),
                                   QStringLiteral("Wire the same Empty Video Latent to Text Encode's Clip and to the Sampler."));

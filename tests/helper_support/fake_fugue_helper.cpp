@@ -16,7 +16,7 @@
 // (conditioning.bin, latent.bin, image.png). The .bin files hold the job's params without
 // "fake" as compact JSON, so a file differs whenever what made it does; the image is a 1x1 PNG.
 // A decode with a "video_frames" param (a video model) writes video.y4m instead, as the real
-// helper does: two 16x16 gray frames at 8 a second. With "fake": {"audio": true} (or FAKE_HELPER_AUDIO set) it also writes audio.wav
+// helper does: two 16x16 gray frames at 8 a second. With FAKE_HELPER_AUDIO set it also writes audio.wav
 // beside it, a quarter second of a 16-bit mono tone, as a helper does for a clip with sound (MiniMax-H3). Other inputs, such as an
 // encode's or a sample's "ref_video" and "ref_video_audio", are accepted and not read.
 // With FAKE_HELPER_SIZED set, the picture is a gray PNG of the size a real one would have, so that what
@@ -468,7 +468,7 @@ private:
         }
         out.close();
         job->outputs = QJsonObject{{name, QJsonObject{{"path", file}}}};
-        if (video && (fake.value("audio").toBool() || !qEnvironmentVariableIsEmpty("FAKE_HELPER_AUDIO"))) {
+        if (video && !qEnvironmentVariableIsEmpty("FAKE_HELPER_AUDIO")) {
             const QString sound = QDir(job->request.value("output_dir").toString()).filePath("audio.wav");
             QFile wav(sound);
             if (!wav.open(QIODevice::WriteOnly))
