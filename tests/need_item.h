@@ -14,8 +14,7 @@ namespace test_support {
 template <typename Lookup>
 QQuickItem *needItem(const QString &name, Lookup lookup) {
     QQuickItem *found = nullptr;
-    QTest::qWaitFor([&] { return (found = lookup(name)) != nullptr; }, 5000);
-    if (!found)
+    if (!QTest::qWaitFor([&] { return (found = lookup(name)) != nullptr; }, 5000))
         qFatal("no item named \"%s\"", qPrintable(name));
     return found;
 }
