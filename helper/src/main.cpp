@@ -1644,6 +1644,7 @@ private:
             {"diffusion_model_path", {"diffusion_models", "unet", "checkpoints"}},
             {"model_path", {"checkpoints", "diffusion_models"}},
             {"vae_path", {"vae"}},
+            {"audio_vae_path", {"vae"}}, // ComfyUI keeps an audio VAE (MiniMax H3's) with the others
             {"taesd_path", {"vae_approx", "vae"}},
             {"llm_path", {"text_encoders", "clip"}},
             {"clip_l_path", {"text_encoders", "clip"}},
@@ -2442,7 +2443,7 @@ private:
             "model_path",       "diffusion_model_path", "high_noise_diffusion_model_path", "vae_path",
             "taesd_path",       "llm_path",             "clip_l_path",                     "clip_g_path",
             "clip_vision_path", "t5xxl_path",           "controlnet_path",                 "tokenizer",
-            "sage_attn",
+            "audio_vae_path",   "sage_attn",
         };
         if (allowed.count(key) != 0)
             return true;

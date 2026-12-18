@@ -27,6 +27,16 @@ exec 3> "$work/in"
 n=0; while [ ! -S "$work/sock" ] && [ $n -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
 [ -S "$work/sock" ] || fail "no socket: $(cat "$work/err")"
 [ "$(stat -c %a "$work/sock")" = 600 ] || fail "socket mode $(stat -c %a "$work/sock")"
+# Every context option Fugue sends is one a remote client may set (an H3 run sent audio_vae_path and was refused, #1143): the job is refused
+# for its missing model, not for the option.
+if command -v curl >/dev/null; then
+  for option in vae_path audio_vae_path clip_vision_path high_noise_diffusion_model_path; do
+    answer=$(curl -s --unix-socket "$work/sock" -H "Authorization: Bearer k" -H "Content-Type: application/json" \
+      -d "{\"capability\":\"latent.decode\",\"params\":{\"context\":{\"$option\":\"absent.safetensors\"}}}" http://helper/fugue/v1/submit)
+    [ -n "$answer" ] || fail "no answer to a submit with $option"
+    case "$answer" in *"remote client may set"*) fail "$option refused: $answer" ;; esac
+  done
+fi
 exec 3>&-
 n=0; while kill -0 $pid 2>/dev/null && [ $n -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
 kill -0 $pid 2>/dev/null && fail "still running after stdin closed"
