@@ -291,9 +291,10 @@ private slots:
         bench.cloud->finish(first, {{"result.txt", "x"}}, QJsonObject{{"width", 1024}, {"height", 1024}});
         QTRY_COMPARE(bench.cloud->jobs().size(), 2);
         QJsonObject cost;
-        QTRY_VERIFY((cost = folder.state().value("cost").toObject()).value("usd").toDouble() > 0); // g's, which ended
+        // g's, which ended, and h's job that went out and has not ended: counted unknown, so the total is a floor. run.json is written
+        // as each fact arrives, so wait for both rather than read the second the moment the first is there.
+        QTRY_VERIFY((cost = folder.state().value("cost").toObject()).value("usd").toDouble() > 0 && cost.value("at_least").toBool());
         QCOMPARE(cost.value("usd").toDouble(), 0.025);
-        QVERIFY(cost.value("at_least").toBool()); // h's job went out and has not ended: counted unknown, so the total is a floor
         QVERIFY(!cost.value("unknown").toBool());
         QJsonObject open; // the node whose job is in flight is the one that is running
         const QJsonObject states = folder.state().value("nodes").toObject();
