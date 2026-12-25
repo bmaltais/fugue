@@ -1695,6 +1695,19 @@ public:
         // FLUX.1's distilled guidance (ComfyUI's FluxGuidance): the engine's own (3.5) when empty, so the request is as before.
         if (const Value distilled = context.input(QStringLiteral("distilled_guidance")); !distilled.isEmpty())
             params.insert(QStringLiteral("sample.guidance.distilled_guidance"), distilled.number());
+        // The step cache: nothing is sent while Step cache is unset, so a request and its cache key are as before. A sub-option is
+        // sent only for a mode that reads it (a hidden row keeps its value, 6.1.1), and only when set: the engine's own otherwise.
+        if (const QString mode = context.input(QStringLiteral("cache_mode")).text(); !mode.isEmpty()) {
+            params.insert(QStringLiteral("cache.mode"), mode);
+            if (const Value warmup = context.input(QStringLiteral("cache_warmup")); !warmup.isEmpty())
+                params.insert(QStringLiteral("cache.max_warmup_steps"), warmup.json().toInteger());
+            if (mode != QLatin1String("dbcache"))
+                if (const Value interval = context.input(QStringLiteral("cache_skip_interval")); !interval.isEmpty())
+                    params.insert(QStringLiteral("cache.taylorseer_skip_interval"), interval.json().toInteger());
+            if (mode != QLatin1String("taylorseer"))
+                if (const Value threshold = context.input(QStringLiteral("cache_threshold")); !threshold.isEmpty())
+                    params.insert(QStringLiteral("cache.residual_diff_threshold"), threshold.number());
+        }
         // The edit's references, sent as Text Encode sent them, so both stages make one generation.
         const Result<QList<MediaHandle>> references = referencesOf(context.input(QStringLiteral("conditioning")), *context.hashes);
         if (!references)

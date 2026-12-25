@@ -6826,6 +6826,20 @@ Edit format note below), so its description names the models. The helper needs n
 engine's option table, which has both names. Both bumps change the key of an existing Text Encode and Sampler once (the version is in
 the key, as for Count above); no other node's key moves. Neither was run on a GPU.
 
+**Step cache (Sampler 1.8.0, 2026-12-25; the fork's `cache.*` options).** The Sampler has an advanced, optional `cache_mode`
+(taylorseer, dbcache or cache_dit; unset is off) with `cache_warmup` (integer, 0 to 200), `cache_skip_interval` (integer, 1 to
+100, shown for taylorseer and cache_dit) and `cache_threshold` (0 to 10, shown for dbcache and cache_dit). They are sent as
+`cache.mode`, `cache.max_warmup_steps`, `cache.taylorseer_skip_interval` and `cache.residual_diff_threshold`; the helper passes
+every request param to the engine's option table, so it needs no change. With `cache_mode` unset nothing is sent, whatever the
+other rows hold, so an existing request and its result-cache key are as before (the 1.8.0 bump changes a Sampler's key once).
+A sub-option is sent only for a mode that reads it (the rows are hidden otherwise, but a hidden row keeps its value, 6.1.1, so the
+node does not rely on that) and only when set; unset is the engine's own (warmup 8, interval 1, threshold 0.08; the engine's
+start and end percent, 0.15 and 0.95, have no row). Measured on MiniMax H3 text-to-video without the turbo LoRA (20 to 30 steps):
+taylorseer with warmup 3 skipped 35 to 40 percent of the steps, with skip interval 2 45 to 47 percent, and the default warmup 8
+only 4 of 20. A 4 to 8 step turbo run therefore never caches at the default warmup, which the rows' descriptions say: the cache pays
+off from about 16 steps up, and a few-step run needs a warmup of 1 to 3. The mode names are the engine's (`cache_dit` with an
+underscore). easycache, ucache and spectrum exist in the engine and have no row.
+
 **Reference size (#342, 2026-11-23; the engine at 3b12781f).** Text Encode 1.1.0 has an advanced `reference_size`:
 `auto` (the default) or `exact`. At the pin the engine sizes every reference itself before the VAE, in
 `src/api/generation_image.cpp` (`reference_pixels`): to at most 1 MP and the output's area, aspect kept, each side
