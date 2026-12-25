@@ -790,6 +790,62 @@ private slots:
         QCOMPARE(set->params.value("sample.guidance.txt_cfg").toDouble(), 1.0); // the CFG is a different setting
     }
 
+    void theSamplersStepCacheIsSentOnlyWhenAModeIsSet() {
+        Bench bench;
+        const QJsonObject model = bench.loaded(bench.zImage());
+        const Result<Values> empty = bench.run(kEmptyLatent, {});
+        QVERIFY(empty);
+        const QJsonObject conditioning{{"data", "fugue/conditioning"}, {"path", "/c.bin"}};
+        const Values wired{{"model", Value(model)}, {"conditioning", Value(conditioning)}, {"latent", empty->value("latent")}};
+        const auto cacheKeys = [](const JobRequest& request) {
+            QStringList keys;
+            for (const QString& key : request.params.keys())
+                if (key.startsWith("cache."))
+                    keys.append(key);
+            keys.sort();
+            return keys;
+        };
+        const Result<JobRequest> unset = bench.request(kSampler, wired);
+        QVERIFY(unset);
+        QVERIFY(cacheKeys(unset.value()).isEmpty()); // the request, and so its cache key, as before
+        // Sub-options with no mode (a workflow that switched the cache off keeps their values): nothing is sent.
+        Values noMode = wired;
+        noMode.insert("cache_warmup", Value(3));
+        noMode.insert("cache_skip_interval", Value(2));
+        noMode.insert("cache_threshold", Value(0.2));
+        const Result<JobRequest> off = bench.request(kSampler, noMode);
+        QVERIFY(off);
+        QVERIFY(cacheKeys(off.value()).isEmpty());
+        // A mode alone: the engine's own warmup, interval and threshold.
+        Values modeOnly = wired;
+        modeOnly.insert("cache_mode", Value("taylorseer"));
+        const Result<JobRequest> bare = bench.request(kSampler, modeOnly);
+        QVERIFY(bare);
+        QCOMPARE(cacheKeys(bare.value()), QStringList{"cache.mode"});
+        QCOMPARE(bare->params.value("cache.mode").toString(), QString("taylorseer"));
+        // taylorseer reads the warmup and the interval, not the threshold.
+        const auto withMode = [&](const char* mode) {
+            Values values = noMode;
+            values.insert("cache_mode", Value(mode));
+            return bench.request(kSampler, values);
+        };
+        const Result<JobRequest> taylor = withMode("taylorseer");
+        QVERIFY(taylor);
+        QCOMPARE(cacheKeys(taylor.value()), (QStringList{"cache.max_warmup_steps", "cache.mode", "cache.taylorseer_skip_interval"}));
+        QCOMPARE(taylor->params.value("cache.max_warmup_steps").toInt(), 3);
+        QCOMPARE(taylor->params.value("cache.taylorseer_skip_interval").toInt(), 2);
+        // dbcache reads the warmup and the threshold, not the interval.
+        const Result<JobRequest> db = withMode("dbcache");
+        QVERIFY(db);
+        QCOMPARE(cacheKeys(db.value()), (QStringList{"cache.max_warmup_steps", "cache.mode", "cache.residual_diff_threshold"}));
+        QCOMPARE(db->params.value("cache.residual_diff_threshold").toDouble(), 0.2);
+        // cache_dit reads all three.
+        const Result<JobRequest> dit = withMode("cache_dit");
+        QVERIFY(dit);
+        QCOMPARE(dit->params.value("cache.mode").toString(), QString("cache_dit"));
+        QCOMPARE(cacheKeys(dit.value()).size(), 4);
+    }
+
     void textEncodesClipSkipIsSentOnlyWhenSet() {
         Bench bench;
         const QJsonObject model = bench.loaded(bench.zImage());
